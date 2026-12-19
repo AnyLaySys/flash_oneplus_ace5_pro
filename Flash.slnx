@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/Flash.App/Flash.App.csproj" />
+  <Project Path="src/Flash.Core/Flash.Core.csproj" />
+</Solution>

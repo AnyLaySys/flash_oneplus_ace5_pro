@@ -1,0 +1,206 @@
+<Window x:Class="Flash.App.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Grid x:Name="Root" SizeChanged="ResizeLayout" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}" RowDefinitions="40,Auto,*,Auto" Loaded="Window_Loaded">
+    <Grid.Resources>
+      <CornerRadius x:Key="ControlCornerRadius">8</CornerRadius>
+    </Grid.Resources>
+    <Grid x:Name="TitleBar" Padding="24,0">
+      <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+        <FontIcon Glyph="&#xE945;" Style="{StaticResource Glyph}"/>
+        <TextBlock Text="易刷" FontWeight="SemiBold"/>
+        <TextBlock Text="永久免费 倒爷收费" Style="{StaticResource Note}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+      </StackPanel>
+    </Grid>
+    <Grid Grid.Row="1" Margin="26,4,26,16">
+      <TextBlock x:Name="PageTitle" Text="安装 Windows" Style="{StaticResource TitleTextBlockStyle}"/>
+      <StackPanel x:Name="StepRow" Spacing="12" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+        <FontIcon x:Name="StepDevice" Glyph="&#xE8EA;" FontSize="18"/><TextBlock Text="连接设备"/>
+        <FontIcon Glyph="&#xE76C;" FontSize="11" Opacity="0.48"/>
+        <FontIcon x:Name="StepStorage" Glyph="&#xEDA2;" FontSize="18"/><TextBlock Text="管理分区"/>
+        <FontIcon Glyph="&#xE76C;" FontSize="11" Opacity="0.48"/>
+        <FontIcon x:Name="StepInstall" Glyph="&#xE896;" FontSize="18"/><TextBlock x:Name="StepTitle" Text="安装系统"/>
+      </StackPanel>
+    </Grid>
+    <ScrollViewer x:Name="MainScroll" Grid.Row="2" VerticalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Margin="24,0">
+      <Grid RowDefinitions="*,Auto">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="1.52*"/><ColumnDefinition x:Name="RightWidth" Width="*"/></Grid.ColumnDefinitions>
+        <ScrollViewer x:Name="LeftScroll" VerticalScrollBarVisibility="Auto" HorizontalContentAlignment="Stretch">
+          <StackPanel Spacing="14">
+            <Border x:Name="DeviceCard" CornerRadius="18" Padding="22,14" RequestedTheme="Light">
+              <Border.Background>
+                <LinearGradientBrush StartPoint="0,0" EndPoint="1,0.8">
+                  <GradientStop Color="#DDEBFF"/><GradientStop Color="#CEF2EE" Offset="1"/>
+                </LinearGradientBrush>
+              </Border.Background>
+              <Grid RowDefinitions="Auto,Auto,Auto">
+                <Grid x:Name="Art" Width="120" Height="114" HorizontalAlignment="Right" VerticalAlignment="Center" IsHitTestVisible="False">
+                  <Ellipse Fill="#88FFFFFF" Width="108" Height="108"/>
+                  <Ellipse Stroke="#8EFFFFFF" StrokeThickness="2" Width="120" Height="72" Rotation="-28"/>
+                  <Border Background="#113C67" Width="57" Height="98" CornerRadius="12" Padding="4" Rotation="13">
+                    <Grid CornerRadius="9">
+                      <Grid.Background>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="0.7,1">
+                          <GradientStop Color="#448AFC"/><GradientStop Color="#05679D" Offset="0.65"/><GradientStop Color="#00AB97" Offset="1"/>
+                        </LinearGradientBrush>
+                      </Grid.Background>
+                      <Ellipse Fill="#113C67" Width="4" Height="4" VerticalAlignment="Top" Margin="0,4"/>
+                      <FontIcon Glyph="&#xE8A9;" FontSize="25" Foreground="White"/>
+                      <Rectangle Height="2" Width="18" RadiusX="1" RadiusY="1" Fill="White" VerticalAlignment="Bottom" Margin="0,5"/>
+                    </Grid>
+                  </Border>
+                  <FontIcon Glyph="&#xE735;" FontSize="13" Foreground="#28789B" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8,12"/>
+                  <Border CornerRadius="19" Width="38" Height="38" Background="#087966" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,8,10">
+                    <FontIcon Glyph="&#xE88E;" FontSize="18" Foreground="White"/>
+                  </Border>
+                </Grid>
+                <StackPanel x:Name="Description" Margin="0,0,120,0" Spacing="8" VerticalAlignment="Center">
+                  <TextBlock x:Name="DeviceText" Text="连接一加 Ace 5 Pro" Foreground="#102F50" FontSize="22" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                  <TextBlock x:Name="DeviceMessage" TextWrapping="Wrap" Foreground="#304F66" FontSize="13"/>
+                  <TextBlock x:Name="DeviceFields" TextWrapping="Wrap" Visibility="Collapsed" Foreground="#304F66"/>
+                  <StackPanel x:Name="AndroidOptionsPanel" Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                    <Button x:Name="CheckButton" Click="Check_Click" Style="{StaticResource AccentButtonStyle}" Content="检查并备份" ToolTipService.ToolTip="检查 Android 并备份 Boot 和本机基带"/>
+                    <Button x:Name="FlashButton" Click="Flash_Click" Content="刷入启动镜像"/>
+                    <Button x:Name="BootSettingsPanel" ToolTipService.ToolTip="启动镜像设置" AutomationProperties.Name="启动镜像设置" Click="ToggleBoot_Click">
+                      <FontIcon Glyph="&#xE713;" FontSize="16"/>
+                    </Button>
+                  </StackPanel>
+                  <TextBlock x:Name="AndroidBootStatus" Text="已备份当前槽位的 Android Boot" Foreground="#065D50" Visibility="Collapsed"/>
+                </StackPanel>
+                <Grid x:Name="BootFields" Visibility="Collapsed" Grid.Row="2" Margin="0,16,0,0" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto" RowSpacing="12" ColumnSpacing="8">
+                  <TextBox x:Name="UefiBox" Header="UEFI 镜像" TextChanged="Settings_Changed"/>
+                  <Button Grid.Column="1" VerticalAlignment="Bottom" Content="浏览" Tag="UefiBox" Click="Browse_Click"/>
+                  <TextBox x:Name="BootBox" Grid.Row="1" Header="启动 Windows 的 Boot 镜像" TextChanged="Settings_Changed"/>
+                  <Button Grid.Row="1" Grid.Column="1" VerticalAlignment="Bottom" Content="浏览" Tag="BootBox" Click="Browse_Click"/>
+                </Grid>
+                <Grid x:Name="AndroidRecoveryPanel" Grid.Row="1" ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,12,0,0" Visibility="Collapsed">
+                  <TextBox x:Name="AndroidBootBox" Header="Android Boot 镜像（旧记录补填）" TextChanged="Settings_Changed"/>
+                  <Button x:Name="RecoveryBrowse" Grid.Column="1" VerticalAlignment="Bottom" Content="浏览" Tag="AndroidBootBox" Click="Browse_Click"/>
+                </Grid>
+              </Grid>
+            </Border>
+            <Border x:Name="DiskCard" Style="{StaticResource Card}">
+              <StackPanel Spacing="12">
+                <Grid>
+                  <StackPanel Orientation="Horizontal" Spacing="10">
+                    <FontIcon Glyph="&#xEDA2;" Style="{StaticResource Glyph}"/>
+                    <TextBlock Text="目标磁盘" Style="{StaticResource Heading}"/>
+                  </StackPanel>
+                  <Button HorizontalAlignment="Right" Style="{StaticResource SubtleButtonStyle}" Content="分区详情">
+                    <Button.Flyout>
+                      <Flyout><ScrollViewer MaxHeight="330"><TextBlock x:Name="ActualLayoutText" Text="刷新并选择磁盘后显示。" IsTextSelectionEnabled="True" TextWrapping="Wrap"/></ScrollViewer></Flyout>
+                    </Button.Flyout>
+                  </Button>
+                </Grid>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                  <ComboBox x:Name="DiskBox" SelectionChanged="Disk_Changed" HorizontalAlignment="Stretch" PlaceholderText="选择手机的大容量存储磁盘" AutomationProperties.Name="目标磁盘"/>
+                  <Button x:Name="RefreshButton" Grid.Column="1" Click="Refresh_Click">
+                    <StackPanel Orientation="Horizontal" Spacing="7"><FontIcon x:Name="RefreshIcon" Glyph="&#xE72C;" FontSize="14"/><TextBlock Text="刷新磁盘"/></StackPanel>
+                  </Button>
+                </Grid>
+                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8" x:Name="Modes">
+                  <RadioButton x:Name="ExistingMode" GroupName="Mode" Style="{StaticResource Mode}" Tag="&#xE8B7;" Content="使用已有分区" Checked="Mode_Changed"/>
+                  <RadioButton x:Name="RepartitionMode" Grid.Column="1" GroupName="Mode" Style="{StaticResource Mode}" Tag="&#xE8A9;" Content="重新分区安装" Checked="Mode_Changed"/>
+                  <RadioButton x:Name="RemoveMode" Grid.Column="2" GroupName="Mode" Style="{StaticResource Mode}" Tag="&#xE74D;" Content="删除已有分区" Checked="Mode_Changed"/>
+                </Grid>
+                <StackPanel x:Name="RepartitionOptions" Spacing="8">
+                  <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                    <TextBox x:Name="UserdataBox" Header="Android userdata (GiB)" TextChanged="Settings_Changed"/>
+                    <TextBox x:Name="EspBox" Grid.Column="1" Header="EFI 系统分区 (MiB)" TextChanged="Settings_Changed"/>
+                  </Grid>
+                  <StackPanel Orientation="Vertical">
+                    <TextBlock x:Name="CapacityLimitText" Style="{StaticResource Note}" Text="选择磁盘后显示可调范围"/>
+                    <TextBlock x:Name="ProjectedLayoutText" Visibility="Collapsed" Style="{StaticResource Note}"/>
+                  </StackPanel>
+                </StackPanel>
+                <Border x:Name="WarningCard" Background="{ThemeResource SystemFillColorCautionBackgroundBrush}" CornerRadius="10" Padding="12,10">
+                  <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                    <FontIcon Glyph="&#xE7BA;" FontSize="16" Foreground="{ThemeResource SystemFillColorCautionBrush}"/>
+                    <TextBlock Grid.Column="1" x:Name="WarningText" FontSize="13" TextWrapping="Wrap"/>
+                  </Grid>
+                </Border>
+                <Grid x:Name="PlanPanel" ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                  <TextBlock x:Name="PlanText" Grid.Column="1" VerticalAlignment="Center" Style="{StaticResource Note}" Text="预览并确认分区方案后再写入。"/>
+                  <StackPanel Orientation="Horizontal" Spacing="10">
+                    <Button x:Name="PreviewButton" Content="预览分区方案" Click="Preview_Click"/>
+                    <Button x:Name="PrepareButton" Content="重建分区" Click="Prepare_Click" Style="{StaticResource AccentButtonStyle}"/>
+                  </StackPanel>
+                </Grid>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+        <Grid x:Name="RightColumn" Grid.Column="1" RowDefinitions="Auto,*" Margin="16,0,0,0">
+          <Border Style="{StaticResource Card}" x:Name="ImageCard" Margin="0,0,0,14">
+            <StackPanel Spacing="14">
+              <StackPanel Orientation="Horizontal" Spacing="10">
+                <FontIcon Glyph="&#xE958;" Style="{StaticResource Glyph}"/>
+                <TextBlock Text="Windows 镜像" Style="{StaticResource Heading}"/>
+              </StackPanel>
+              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                <TextBox x:Name="WimBox" PlaceholderText="选择 ARM64 镜像文件" TextChanged="Settings_Changed" AutomationProperties.Name="Windows 镜像"/>
+                <Button x:Name="WimBrowse" Content="选择 WIM" Grid.Column="1" Tag="WimBox" Click="Browse_Click"/>
+              </Grid>
+              <Grid ColumnDefinitions="88,*" ColumnSpacing="12">
+                <TextBox x:Name="IndexBox" Header="镜像索引" TextChanged="Settings_Changed"/>
+                <TextBox x:Name="BluetoothBox" Grid.Column="1" Header="蓝牙地址" PlaceholderText="自动读取或手动填写" TextChanged="Settings_Changed"/>
+              </Grid>
+            </StackPanel>
+          </Border>
+          <Border x:Name="LogCard" Style="{StaticResource Card}" Grid.Row="1">
+            <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8">
+              <Grid>
+                <StackPanel Orientation="Horizontal" Spacing="10">
+                  <FontIcon Glyph="&#xE9D9;" Style="{StaticResource Glyph}"/>
+                  <TextBlock Text="操作记录" Style="{StaticResource Heading}"/>
+                </StackPanel>
+                <Button HorizontalAlignment="Right" Style="{StaticResource SubtleButtonStyle}" Click="ClearLogs_Click" Content="清空"/>
+              </Grid>
+              <StackPanel x:Name="InstallProgressPanel" Grid.Row="1" Spacing="6" Visibility="Collapsed">
+                <TextBlock x:Name="InstallProgressText" Style="{StaticResource Note}"/>
+                <ProgressBar x:Name="InstallProgressBar" Minimum="0" Maximum="100"/>
+              </StackPanel>
+              <Grid x:Name="LogSurface" Grid.Row="2" Background="{ThemeResource LayerFillColorDefaultBrush}" CornerRadius="12" Padding="12">
+                <StackPanel x:Name="EmptyLog" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="9">
+                  <FontIcon Glyph="&#xE9D9;" FontSize="34" Opacity="0.55"/>
+                  <TextBlock Text="暂无操作记录" Style="{StaticResource Note}" HorizontalAlignment="Center"/>
+                </StackPanel>
+                <ListView x:Name="LogBox" SelectionMode="None" IsItemClickEnabled="False" Padding="0">
+                  <ListView.ItemsPanel>
+                    <ItemsPanelTemplate><ItemsStackPanel ItemsUpdatingScrollMode="KeepLastItemInView"/></ItemsPanelTemplate>
+                  </ListView.ItemsPanel>
+                  <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem">
+                      <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                      <Setter Property="Padding" Value="0"/>
+                      <Setter Property="MinHeight" Value="0"/>
+                      <Setter Property="Template">
+                        <Setter.Value><ControlTemplate TargetType="ListViewItem"><ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"/></ControlTemplate></Setter.Value>
+                      </Setter>
+                    </Style>
+                  </ListView.ItemContainerStyle>
+                  <ListView.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                      <TextBlock Text="{x:Bind}" FontFamily="Cascadia Mono, Consolas" FontSize="12" IsTextSelectionEnabled="True" TextWrapping="Wrap"/>
+                    </DataTemplate>
+                  </ListView.ItemTemplate>
+                </ListView>
+              </Grid>
+            </Grid>
+          </Border>
+        </Grid>
+      </Grid>
+    </ScrollViewer>
+    <Grid x:Name="Footer" Grid.Row="3" Padding="26,12" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+      <Grid Width="20" Height="20" VerticalAlignment="Center">
+        <FontIcon x:Name="StatusIcon" Glyph="&#xE946;" Style="{StaticResource Glyph}"/>
+        <ProgressRing x:Name="Activity" IsActive="False" Width="20" Height="20"/>
+      </Grid>
+      <TextBlock Grid.Column="1" x:Name="ActionHint" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="13"/>
+      <Button x:Name="ApplyButton" Grid.Column="2" Click="Apply_Click" Style="{StaticResource AccentButtonStyle}" Padding="24,10">
+        <StackPanel Orientation="Horizontal" Spacing="12">
+          <TextBlock x:Name="ApplyLabel" Text="开始安装"/>
+          <FontIcon Glyph="&#xE72A;" FontSize="15"/>
+        </StackPanel>
+      </Button>
+    </Grid>
+  </Grid>
+</Window>

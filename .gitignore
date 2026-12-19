@@ -1,0 +1,17 @@
+*
+!/.gitignore
+!/Build.ps1
+!/Flash.slnx
+!/config.json
+!/global.json
+!/scripts/
+!/scripts/*.cs
+!/scripts/*.ps1
+!/scripts/*.sh
+!/scripts/*.cmd
+!/src/
+!/src/Flash.*/
+!/src/Flash.*/*.cs
+!/src/Flash.*/*.csproj
+!/src/Flash.*/*.xaml
+!/src/Flash.*/app.manifest

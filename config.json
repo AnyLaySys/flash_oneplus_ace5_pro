@@ -1,0 +1,13 @@
+{
+  "UefiPath": "fw/uefi.img",
+  "BootPath": "fw/boot.img",
+  "AndroidBootPath": "",
+  "WimPath": "",
+  "ImageIndex": 1,
+  "UserdataBytes": 0,
+  "EspBytes": 0,
+  "BluetoothAddress": "",
+  "InstallMode": "Repartition",
+  "FirmwareRoot": "fw",
+  "DriverRoot": "drv"
+}
