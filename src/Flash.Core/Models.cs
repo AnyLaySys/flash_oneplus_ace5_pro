@@ -166,6 +166,7 @@ public sealed record Session
 [JsonSerializable(typeof(PartitionPreview))]
 [JsonSerializable(typeof(TargetVolumes))]
 [JsonSerializable(typeof(DiskInfo))]
+[JsonSerializable(typeof(RecDisk))]
 internal partial class FlashJson : JsonSerializerContext { }
 
 public static class JsonFiles

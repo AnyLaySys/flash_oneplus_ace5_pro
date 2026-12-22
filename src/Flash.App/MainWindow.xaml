@@ -84,14 +84,23 @@
                     <FontIcon Glyph="&#xEDA2;" Style="{StaticResource Glyph}"/>
                     <TextBlock Text="目标磁盘" Style="{StaticResource Heading}"/>
                   </StackPanel>
-                  <Button HorizontalAlignment="Right" Style="{StaticResource SubtleButtonStyle}" Content="分区详情">
-                    <Button.Flyout>
-                      <Flyout><ScrollViewer MaxHeight="330"><TextBlock x:Name="ActualLayoutText" Text="刷新并选择磁盘后显示。" IsTextSelectionEnabled="True" TextWrapping="Wrap"/></ScrollViewer></Flyout>
-                    </Button.Flyout>
-                  </Button>
+                  <StackPanel HorizontalAlignment="Right" Orientation="Horizontal" Spacing="6">
+                    <Button x:Name="RecButton" Click="Rec_Click" Style="{StaticResource SubtleButtonStyle}">
+                      <StackPanel Orientation="Horizontal" Spacing="7">
+                        <FontIcon Glyph="&#xE701;" FontSize="15"/>
+                        <TextBlock x:Name="RecLabel" Text="无线连接"/>
+                      </StackPanel>
+                    </Button>
+                    <Button Style="{StaticResource SubtleButtonStyle}" Content="分区详情">
+                      <Button.Flyout>
+                        <Flyout><ScrollViewer MaxHeight="330"><TextBlock x:Name="ActualLayoutText" Text="刷新并选择磁盘后显示。" IsTextSelectionEnabled="True" TextWrapping="Wrap"/></ScrollViewer></Flyout>
+                      </Button.Flyout>
+                    </Button>
+                  </StackPanel>
                 </Grid>
+                <TextBlock x:Name="RecStatus" Visibility="Collapsed" TextWrapping="Wrap" IsTextSelectionEnabled="True" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                  <ComboBox x:Name="DiskBox" SelectionChanged="Disk_Changed" HorizontalAlignment="Stretch" PlaceholderText="选择手机的大容量存储磁盘" AutomationProperties.Name="目标磁盘"/>
+                  <ComboBox x:Name="DiskBox" SelectionChanged="Disk_Changed" HorizontalAlignment="Stretch" PlaceholderText="选择手机的 USB 或无线磁盘" AutomationProperties.Name="目标磁盘"/>
                   <Button x:Name="RefreshButton" Grid.Column="1" Click="Refresh_Click">
                     <StackPanel Orientation="Horizontal" Spacing="7"><FontIcon x:Name="RefreshIcon" Glyph="&#xE72C;" FontSize="14"/><TextBlock Text="刷新磁盘"/></StackPanel>
                   </Button>
@@ -139,6 +148,7 @@
                 <TextBox x:Name="WimBox" PlaceholderText="选择 ARM64 镜像文件" TextChanged="Settings_Changed" AutomationProperties.Name="Windows 镜像"/>
                 <Button x:Name="WimBrowse" Content="选择 WIM" Grid.Column="1" Tag="WimBox" Click="Browse_Click"/>
               </Grid>
+              <CheckBox x:Name="LocalApply" Content="EFR 加速安装" CornerRadius="3" IsChecked="True" Visibility="Collapsed"/>
               <Grid ColumnDefinitions="88,*" ColumnSpacing="12">
                 <TextBox x:Name="IndexBox" Header="镜像索引" TextChanged="Settings_Changed"/>
                 <TextBox x:Name="BluetoothBox" Grid.Column="1" Header="蓝牙地址" PlaceholderText="自动读取或手动填写" TextChanged="Settings_Changed"/>

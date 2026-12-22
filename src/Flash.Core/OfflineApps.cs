@@ -4,7 +4,7 @@ namespace Flash.Core;
 
 internal static class OfflineApps
 {
-    private sealed record App(string Package, string Executable, string Title)
+    private sealed record App(string Package, string Executable, string Title, params string[] Dependencies)
     {
         public string InstallDirectory => Path.Combine("Program Files", Path.GetFileNameWithoutExtension(Executable));
         public string LinkTarget => @"%SystemDrive%\" + Path.Combine(InstallDirectory, Executable);
@@ -14,15 +14,32 @@ internal static class OfflineApps
     private static readonly App[] Apps =
     [
         Battery,
-        new("emulation", "Emulation.exe", "仿真"),
-        new("telephony", "Telephony.exe", "电话"),
-        new("scr-off", "ScrOff.exe", "息屏")
+        new(Path.Combine("usb", "dev"), "USB.exe", "USB", "UsbNetwork.dll", "OemVista.inf", "tap0901.cat", "tap0901.sys"),
+        new("emulation", "Emulation.exe", "仿真", "Share.ps1"),
+        new("telephony", "Telephony.exe", "通信", "e_sqlite3.dll"),
+        new("scr-off", "ScrOff.exe", "息屏", "Microsoft.Graphics.Canvas.dll")
     ];
+
+    public static void Validate(string source)
+    {
+        foreach (var app in Apps)
+        {
+            var package = Path.Combine(source, app.Package);
+            var executable = Path.Combine(package, app.Executable);
+            if (PayloadFiles.Machine(executable) != 0xaa64)
+                throw new InvalidDataException("应用不是 ARM64：" + executable);
+            PayloadFiles.CheckFile(Path.ChangeExtension(executable, ".pri"));
+            PayloadFiles.CheckFile(Path.Combine(package, "Microsoft.WindowsAppRuntime.Bootstrap.dll"));
+            PayloadFiles.CheckFile(Path.Combine(package, "Assets", "AppIcon.ico"));
+            foreach (var file in app.Dependencies) PayloadFiles.CheckFile(Path.Combine(package, file));
+        }
+    }
 
     public static void Install(string source, string windowsRoot, Action<string> installScript)
     {
+        Validate(source);
         var desktop = Path.Combine(windowsRoot, "Users", "Public", "Desktop");
-        var startup = Path.Combine(windowsRoot, "ProgramData", "Microsoft", "Windows", "Start Menu", "Programs", "Startup");
+        var programs = Path.Combine(windowsRoot, "ProgramData", "Microsoft", "Windows", "Start Menu", "Programs");
         foreach (var app in Apps.OrderBy(app => app.Package, StringComparer.OrdinalIgnoreCase))
         {
             var package = Path.Combine(source, app.Package);
@@ -30,16 +47,21 @@ internal static class OfflineApps
             foreach (var file in PayloadFiles.List(package))
             {
                 var target = Path.Combine(destination, Path.GetRelativePath(package, file));
-                PayloadFiles.CheckPath(target);
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.Copy(file, target, overwrite: true);
+                using var input = File.OpenRead(file);
+                PayloadFiles.WriteAtomic(target, output => input.CopyTo(output), temporary =>
+                {
+                    input.Position = 0;
+                    using var copy = File.OpenRead(temporary);
+                    if (!System.Security.Cryptography.SHA256.HashData(input).AsSpan().SequenceEqual(System.Security.Cryptography.SHA256.HashData(copy)))
+                        throw new IOException("应用写入校验失败：" + target);
+                });
             }
         }
         var comparer = StringComparer.Create(System.Globalization.CultureInfo.GetCultureInfo("zh-CN"), true);
         foreach (var app in Apps.OrderBy(app => app.Title, comparer))
-            WriteShortcut(Path.Combine(desktop, app.Title + ".lnk"), app.LinkTarget);
+            WriteShortcut(Path.Combine(programs, app.Title + ".lnk"), app.LinkTarget);
         installScript(Path.Combine(desktop, AndroidRecovery.ScriptName));
-        WriteShortcut(Path.Combine(startup, Battery.Title + ".lnk"), Battery.LinkTarget, "--background");
+        WriteShortcut(Path.Combine(programs, "Startup", Battery.Title + ".lnk"), Battery.LinkTarget, "--background");
     }
 
     private static void WriteShortcut(string destination, string target, string arguments = "")

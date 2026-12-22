@@ -20,6 +20,12 @@ public sealed partial class MainWindow : Window
     readonly Workflow flow;
     DiskInfo[] disks = [];
     bool busy, ready;
+    RecDisk? rec;
+    string lastAddress = "";
+    string? recPassword;
+    bool localApplying;
+    bool Wireless => rec != null && Selected?.Number == rec.Number;
+    string FinishHint = "Windows 已安装，正在检查目标磁盘。";
     FlashSettings Settings { get => session.Settings; set => session.Settings = value; }
     string ActionMode => ExistingMode.IsChecked == true ? "Existing" : RemoveMode.IsChecked == true ? "Remove" : "Repartition";
     string Scripts => Path.Combine(session.RunDirectory, "scripts");
@@ -143,7 +149,7 @@ public sealed partial class MainWindow : Window
             var android = new AndroidService(new ProcessRunner(_ => { }), Settings, Scripts);
             var (transport, props) = await android.ReadPropertiesAsync();
             if (CanDetect)
-                ShowDevice(AndroidService.MatchModel(props), AndroidService.MatchVersion(props), AndroidService.ParseSlot(props.GetValueOrDefault("ro.boot.slot_suffix", "")), transport);
+                ShowDevice(AndroidService.MatchModel(props), AndroidService.BuildVersion(props), AndroidService.ParseSlot(props.GetValueOrDefault("ro.boot.slot_suffix", "")), transport);
         }
         catch (Exception)
         {
@@ -158,7 +164,7 @@ public sealed partial class MainWindow : Window
     void ShowDevice(string model, string version, string slot, string transport)
     {
         DeviceText.Text = $"一加 Ace 5 Pro（{model}）";
-        var fields = string.Join("  ·  ", new[] { transport, version.Replace("PKR110_", ""), slot.Length == 0 ? "" : "槽位 " + slot.ToUpperInvariant() }.Where(v => v.Length > 0));
+        var fields = string.Join("  ·  ", new[] { transport, version, slot.Length == 0 ? "" : "槽位 " + slot.ToUpperInvariant() }.Where(v => v.Length > 0));
         if (DeviceFields.Visibility != Visibility.Visible || fields != DeviceFields.Text) Reveal(Description);
         DeviceFields.Text = fields;
         DeviceFields.Visibility = Visibility.Visible;
@@ -180,10 +186,15 @@ public sealed partial class MainWindow : Window
                 lastProgressStage = session.Stage;
                 InstallProgressBar.IsIndeterminate = false;
                 InstallProgressBar.Value = percent;
-                InstallProgressText.Text = $"{StageLabel} · {percent:0.#}%";
+                InstallProgressText.Text = $"{(localApplying && session.Stage == Stage.Applying ? "发送 WIM" : StageLabel)} · {percent:0.#}%";
                 continue;
             }
             if (string.IsNullOrWhiteSpace(line)) continue;
+            if (localApplying && session.Stage == Stage.Applying && line.StartsWith("EFR 已打开镜像", StringComparison.Ordinal))
+            {
+                InstallProgressBar.IsIndeterminate = true;
+                InstallProgressText.Text = "EFR 加速安装";
+            }
             if (InstallProgressPanel.Visibility == Visibility.Visible && lastProgressStage != session.Stage)
             {
                 lastProgressStage = session.Stage;
@@ -219,7 +230,7 @@ public sealed partial class MainWindow : Window
         EspBox.Text = Settings.EspBytes > 0 ? Units(Settings.EspBytes, MiB) : "";
         BluetoothBox.Text = Settings.BluetoothAddress;
         if (session.Device is not { } d) return;
-        ShowDevice(d.Model, d.Version, d.Slot, Selected == null ? d.AdbTransport : "大容量存储");
+        ShowDevice(d.Model, d.Version, d.Slot, Selected == null ? d.AdbTransport : Wireless ? "WLAN · iSCSI" : "大容量存储");
         ActualLayoutText.Text = $"{d.Disk.BlockPath} · {Units(d.Disk.Size)} GiB\n" +
             string.Join("\n", d.Disk.Partitions.Select(p => $"{p.Number} · {p.Name} · {Units(p.Size, MiB)} MiB")) + $"\nGPT {d.Disk.GptId}";
     }
@@ -272,6 +283,10 @@ public sealed partial class MainWindow : Window
         AndroidOptionsPanel.Visibility = Show(!disk || !backup);
         AndroidBootStatus.Visibility = Show(captured);
         AndroidRecoveryPanel.Visibility = Show(legacy);
+        RecButton.IsEnabled = !busy;
+        LocalApply.Visibility = Show(Wireless && (editable || stage is Stage.Partitioned or Stage.Applying));
+        LocalApply.IsEnabled = !busy;
+        RecLabel.Text = rec == null ? "无线连接" : "无线管理";
         AndroidBootBox.IsEnabled = RecoveryBrowse.IsEnabled = DiskBox.IsEnabled = RefreshButton.IsEnabled = editable;
         ExistingMode.IsEnabled = RepartitionMode.IsEnabled = RemoveMode.IsEnabled = UserdataBox.IsEnabled = EspBox.IsEnabled = editable;
         WimBox.IsEnabled = WimBrowse.IsEnabled = IndexBox.IsEnabled = BluetoothBox.IsEnabled = editable || !busy && stage is Stage.Partitioned or Stage.Applying;
@@ -296,7 +311,7 @@ public sealed partial class MainWindow : Window
         ApplyLabel.Text = stage == Stage.Complete ? "安装完成" : install && stage != Stage.Partitioned ? "继续安装" : "开始安装";
         ActionHint.Text = stage switch
         {
-            Stage.Complete => "可以断开大容量存储并重启手机。",
+            Stage.Complete => FinishHint,
             Stage.Removed => "已归还分区空间。请使用已备份的 Android Boot 恢复启动，检查文件系统容量。",
             _ when busy => StageLabel,
             Stage.Checked => "Android Boot 和基带已备份，可以刷入启动镜像。",
@@ -395,15 +410,122 @@ public sealed partial class MainWindow : Window
             await flow.FlashAsync();
     });
 
-    async void Refresh_Click(object sender, RoutedEventArgs e) => await Run(async () =>
+    void RecMessage(string message)
+    {
+        RecStatus.Text = message;
+        RecStatus.Visibility = Show(message.Length != 0);
+    }
+
+    void SetRec(RecDisk? disk)
+    {
+        if (disk?.Id != rec?.Id) recPassword = null;
+        rec = disk;
+        if (disk == null) { RecMessage(""); return; }
+        lastAddress = disk.Address;
+        var status = disk.Offline ? "脱机" : disk.ReadOnly ? "只读，无法安装" : "读写";
+        RecMessage($"易刷 REC · {disk.Address}:3260 · 磁盘 {disk.Number} · {status}");
+    }
+
+    async Task RefreshDisks(bool wirelessOnly = false)
     {
         SpinRefresh();
         DiskBox.Items.Clear();
         Invalidate();
         disks = await flow.ListDisksAsync();
         foreach (var disk in disks) DiskBox.Items.Add(disk.ToString());
-        if (disks.Length == 1) DiskBox.SelectedIndex = 0;
+        if (wirelessOnly)
+        {
+            var index = Array.FindIndex(disks, d => d.Number == rec?.Number && d.Serial.Trim() == "ACE5PRO000000001");
+            if (index >= 0) DiskBox.SelectedIndex = index;
+            else RecMessage($"无线磁盘 {rec?.Number} 已连接，但未通过安装条件检查。请核对读写模式和 GPT 布局。");
+        }
+        else if (disks.Length == 1) DiskBox.SelectedIndex = 0;
         if (disks.Length == 0) Write("未找到符合条件的手机磁盘。");
+    }
+
+    async void Refresh_Click(object sender, RoutedEventArgs e) => await Run(async () =>
+    {
+        try { SetRec(await new RecStorage(Scripts, Write).StatusAsync()); }
+        catch (Exception ex) { SetRec(null); Write("无线状态检查失败：" + ex.Message); }
+        await RefreshDisks();
+    });
+
+    async void Rec_Click(object sender, RoutedEventArgs e) => await Run(async () =>
+    {
+        var storage = new RecStorage(Scripts, Write);
+        try
+        {
+            RecMessage("正在检查易刷 REC 会话…");
+            var previous = rec;
+            SetRec(await storage.StatusAsync());
+            if (previous != null && rec?.Id != previous.Id && Selected?.Number == previous.Number)
+                DiskBox.Items.Clear();
+            if (rec == null)
+            {
+                var ip = new TextBox { Header = "手机 IPv4 地址", PlaceholderText = "例如 192.168.3.157", Text = lastAddress };
+                var key = new PasswordBox { Header = "CHAP 连接密码", PlaceholderText = "手机显示的 16 位密码", MaxLength = 16 };
+                var panel = new StackPanel { Spacing = 14, MinWidth = 320 };
+                panel.Children.Add(new TextBlock { Text = "手机进入易刷 REC，连接同一可信局域网后自动开启读写导出。请填写手机显示的 IP 和连接密码。", TextWrapping = TextWrapping.Wrap });
+                panel.Children.Add(ip);
+                panel.Children.Add(key);
+                panel.Children.Add(new TextBlock { Text = "仅在可信局域网使用。密码不保存，磁盘传输未加密。", TextWrapping = TextWrapping.Wrap, FontSize = 12 });
+                var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, Title = "无线连接", Content = panel,
+                    PrimaryButtonText = "连接", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary };
+                dialog.IsPrimaryButtonEnabled = false;
+                void Validate() => dialog.IsPrimaryButtonEnabled = key.Password.Length == 16 && ip.Text.Trim().Length >= 7;
+                ip.TextChanged += (_, _) => Validate();
+                key.PasswordChanged += (_, _) => Validate();
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+                lastAddress = ip.Text.Trim();
+                RecMessage("正在连接易刷 REC 并核对 LUN 0…");
+                try
+                {
+                    var password = key.Password.Trim().ToUpperInvariant();
+                    SetRec(await storage.ConnectAsync(lastAddress, password));
+                    if (rec != null) recPassword = password;
+                }
+                finally { key.Password = ""; }
+            }
+            else
+            {
+                var current = rec;
+                var manage = new ContentDialog { XamlRoot = Root.XamlRoot, Title = "易刷 REC 已连接",
+                    Content = $"{RecStatus.Text}\n关闭磁盘上的文件后再断开。断开前会先将这块磁盘脱机。",
+                    PrimaryButtonText = current.Offline ? "联机磁盘" : "使用此磁盘",
+                    IsPrimaryButtonEnabled = current.Offline || (!current.ReadOnly && Workflow.CanPrepare(session.Stage)),
+                    SecondaryButtonText = "脱机并断开", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close };
+                var choice = await manage.ShowAsync();
+                if (choice == ContentDialogResult.None) return;
+                if (choice == ContentDialogResult.Secondary)
+                {
+                    if (!await Confirm("脱机并断开", $"仅断开 {current.Address} 的磁盘 {current.Number}。请确认所有写入已完成。")) return;
+                    await storage.DisconnectAsync(current);
+                    if (disks.Any(d => d.Number == current.Number))
+                    {
+                        DiskBox.Items.Clear();
+                        disks = [];
+                        Invalidate();
+                    }
+                    SetRec(null);
+                    RecMessage("已断开无线磁盘，可以在手机上停止导出。");
+                    Write(RecStatus.Text);
+                    return;
+                }
+            }
+            if (rec is { Offline: true } offline)
+            {
+                if (!await Confirm("联机磁盘", $"易刷 REC 磁盘 {offline.Number} 当前脱机。是否联机以访问已有分区？")) return;
+                SetRec(await storage.OnlineAsync(offline));
+            }
+            if (rec is { ReadOnly: false, Offline: false } && Workflow.CanPrepare(session.Stage))
+                await RefreshDisks(true);
+            Write(RecStatus.Text);
+        }
+        catch (Exception ex)
+        {
+            RecMessage(ex.Message);
+            throw;
+        }
     });
 
     IEnumerable<DeviceInfo> History()
@@ -462,15 +584,72 @@ public sealed partial class MainWindow : Window
             Settings = Read();
             Settings.ValidateWim();
             if (!FlashSettings.IsBluetoothAddress(Settings.BluetoothAddress)) throw new InvalidOperationException("请填写有效的原厂蓝牙地址。");
-            await Task.Run(() => RuntimeInstaller.ValidateInputs(Settings.FirmwareRoot, Settings.DriverRoot));
+            await Task.Run(() => Workflow.ValidatePayload(Settings));
         }
         if (direct) await flow.PreviewAsync(Selected!);
+        RecDeployment? deployment = null;
+        if (format && Wireless && LocalApply.IsChecked == true)
+        {
+            var password = recPassword;
+            if (password == null)
+            {
+                var key = new PasswordBox { Header = "EFR 当前的 16 位连接密码", MaxLength = 16 };
+                var prompt = new ContentDialog { XamlRoot = Root.XamlRoot, Title = "EFR 加速安装", Content = key,
+                    PrimaryButtonText = "继续", CloseButtonText = "取消" };
+                if (await prompt.ShowAsync() != ContentDialogResult.Primary) return;
+                password = key.Password.Trim().ToUpperInvariant();
+                key.Password = "";
+                if (password.Length != 16) throw new InvalidOperationException("连接密码应为 16 位。");
+            }
+            deployment = new RecDeployment(rec!, password, disk =>
+            {
+                SetRec(disk);
+                if (disk != null) recPassword = password;
+            });
+        }
         var warning = format ? "将格式化 als 并清空全部文件。" : "将从上次停止的步骤继续。";
+        if (deployment != null)
+            warning = "将 WIM 传入手机内存，断开 iSCSI 后由 EFR 快速格式化并清空 als，再本地部署 Windows。完成后自动重新联机。请关闭任务管理器和目标盘上的文件。";
+        if (Wireless && (deployment != null || recPassword != null)) warning += "安装完成并安全断开磁盘后，手机将自动重启。";
         if (await Confirm("安装 Windows", $"{session.Plan!.Disk}\n{Settings.WimPath} · 索引 {Settings.ImageIndex}\n{warning}"))
         {
             if (direct) await flow.PrepareAsync();
-            await flow.InstallAsync();
-            PlanText.Text = "安装完成，可以断开大容量存储并重启手机。";
+            if (format) localApplying = deployment != null;
+            using var display = deployment ?? (Wireless && recPassword != null
+                ? new RecDeployment(rec!, recPassword, SetRec) : null);
+            try
+            {
+                await flow.InstallAsync(deployment, display);
+            }
+            catch
+            {
+                if (display != null) await display.ShowAsync(11, "安装中断，请查看电脑");
+                throw;
+            }
+            if (display != null) await display.ShowAsync(8, "正在脱机并断开磁盘");
+            bool disconnected = false;
+            try
+            {
+                disconnected = await flow.DisconnectInstalledDiskAsync();
+                if (disconnected)
+                {
+                    SetRec(null);
+                    DiskBox.Items.Clear();
+                    disks = [];
+                    FinishHint = display != null && await display.RestartAsync()
+                        ? "Windows 安装完成，磁盘已安全断开，手机正在重新启动。"
+                        : "Windows 安装完成，磁盘已安全断开。若手机未重启，请在 EFR 停止导出并手动重启。";
+                }
+                else FinishHint = "Windows 安装完成，可以断开大容量存储并重启手机。";
+            }
+            catch (Exception ex)
+            {
+                FinishHint = "Windows 已安装，未能确认安全断开。请检查无线管理中的会话后再停止导出。";
+                Write(ex.Message);
+            }
+            if (!disconnected && display != null) await display.ShowAsync(10, "请检查磁盘脱机状态");
+            Write(FinishHint);
+            PlanText.Text = FinishHint;
         }
     }, true);
 }

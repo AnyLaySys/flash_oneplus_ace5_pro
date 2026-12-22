@@ -12,15 +12,23 @@ function Compare-Payload($source, $target) {
     Write-Host "Verified $target ($($files.Count) files)"
 }
 try {
-    foreach ($name in 'Android.sh','CaptureModem.sh','Flash.sh','Inspect.sh','Windows.ps1','Bcd.ps1','BindDrivers.ps1','Drivers.ps1','Partition.cs','Console.cs','ConsoleOutput.cs','Tool.cs','回安卓.cmd') {
+    foreach ($name in 'Android.sh','CaptureModem.sh','Flash.sh','Inspect.sh','Windows.ps1','Rec.ps1','RecIdentity.ps1','RecSession.cs','Bcd.ps1','BindDrivers.ps1','Drivers.ps1','Partition.cs','Console.cs','ConsoleOutput.cs','Tool.cs','回安卓.cmd') {
         if (!(Test-Path -LiteralPath "scripts\$name" -PathType Leaf)) { throw "Missing script: $name" }
     }
     $previous = $null
+    $apps = 'battery','emulation','scr-off','telephony','usb'
     $woa = '..\..\WoA\out'
     if (Test-Path "$woa\drv") {
         Compare-Payload "$woa\drv" drv
-        foreach ($file in 'JfpPanel.dll','JfpEngine.dll') {
-            if ((Get-FileHash "$woa\jfp-adapter\$file").Hash -ne (Get-FileHash "drv\jiiov-fp\$file").Hash) { throw "Stale adapter: $file" }
+        if (Test-Path "$woa\jfp-adapter") {
+            foreach ($file in 'JfpPanel.dll','JfpEngine.dll') {
+                if ((Get-FileHash "$woa\jfp-adapter\$file").Hash -ne (Get-FileHash "drv\jiiov-fp\$file").Hash) { throw "Stale adapter: $file" }
+            }
+        }
+    }
+    if (Test-Path "$woa\app") {
+        foreach ($package in $apps) {
+            Compare-Payload "$woa\app\$package" "app\$package"
         }
     }
     $out = "publish\$Runtime"
@@ -28,7 +36,8 @@ try {
     dotnet publish src\Flash.App -c Release -r $Runtime --self-contained true -o $stage -p:NuGetAudit=false
     if ($LASTEXITCODE -or !(Test-Path "$stage\Flash.exe" -PathType Leaf)) { throw 'Publish failed' }
     if ((Get-FileHash config.json).Hash -ne (Get-FileHash "$stage\config.json").Hash) { throw 'Configuration mismatch' }
-    foreach ($name in 'fw','drv','adb','app') { Compare-Payload $name "$stage\$name" }
+    foreach ($name in 'fw','drv','adb') { Compare-Payload $name "$stage\$name" }
+    foreach ($package in $apps) { Compare-Payload "app\$package" "$stage\app\$package" }
     if (Test-Path $out) {
         $previous = "$stage-old"
         Move-Item -LiteralPath $out -Destination $previous

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
@@ -205,7 +207,100 @@ public static class FlashDisk
         if (Describe(ReadLayout(number)) != Describe(expected)) throw new InvalidOperationException("磁盘分区布局已变化。");
     }
 
-    public static void Apply(int number, byte[] before, byte[] after)
+    const int Sector = 4096;
+
+    static uint Crc(byte[] bytes, int length)
+    {
+        uint crc = uint.MaxValue;
+        for (int i = 0; i < length; i++)
+        {
+            crc ^= bytes[i];
+            for (int bit = 0; bit < 8; bit++)
+                crc = (crc >> 1) ^ ((crc & 1) == 0 ? 0u : 0xedb88320u);
+        }
+        return ~crc;
+    }
+
+    static byte[] ReadBlocks(Stream disk, long lba, int bytes)
+    {
+        var data = new byte[bytes];
+        disk.Position = checked(lba * Sector);
+        if (disk.Read(data, 0, bytes) != bytes) throw new IOException("读取 GPT 不完整。");
+        return data;
+    }
+
+    static byte[] Header(Stream disk, long lba, long other, byte[] layout)
+    {
+        var h = ReadBlocks(disk, lba, Sector);
+        uint checksum = BitConverter.ToUInt32(h, 16);
+        Array.Clear(h, 16, 4);
+        long start = BitConverter.ToInt64(layout, 24);
+        if (Encoding.ASCII.GetString(h, 0, 8) != "EFI PART" || BitConverter.ToUInt32(h, 8) != 65536 ||
+            BitConverter.ToInt32(h, 12) != 92 || Crc(h, 92) != checksum ||
+            BitConverter.ToInt64(h, 24) != lba || BitConverter.ToInt64(h, 32) != other ||
+            BitConverter.ToInt64(h, 40) != start / Sector ||
+            BitConverter.ToInt64(h, 48) != (start + BitConverter.ToInt64(layout, 32)) / Sector - 1 ||
+            GuidAt(h, 56) != GuidAt(layout, 8) || BitConverter.ToInt32(h, 84) != 128)
+            throw new InvalidOperationException("GPT 表头校验失败，扇区 " + lba);
+        return h;
+    }
+
+    static bool CheckGpt(FileStream disk, byte[] layout, long size, bool repair)
+    {
+        var rows = CheckedRows(layout, Sector, size).ToDictionary(r => r.Id);
+        long last = size / Sector - 1;
+        var h = Header(disk, 1, last, layout);
+        long table = BitConverter.ToInt64(h, 72);
+        int count = BitConverter.ToInt32(h, 80);
+        if (count < 1 || count > 1024 || table < 2 || table > BitConverter.ToInt64(h, 40) - (count + 31) / 32)
+            throw new InvalidOperationException("GPT 分区表范围无效。");
+        int bytes = (count + 31) / 32 * Sector;
+        var entries = ReadBlocks(disk, table, bytes);
+        uint crc = BitConverter.ToUInt32(h, 88);
+        bool misplaced = Crc(entries, count * 128) != crc;
+        if (misplaced)
+        {
+            if (!repair || table != 5 || count != 32 || BitConverter.ToInt64(h, 40) != 6 ||
+                BitConverter.ToInt64(h, 48) != last - 2)
+                throw new InvalidOperationException("主 GPT 分区表校验失败，已停止。请检查主表和备份表。");
+            var backup = Header(disk, last, 1, layout);
+            entries = ReadBlocks(disk, 2, Sector);
+            if (BitConverter.ToInt64(backup, 72) != last - 1 || BitConverter.ToInt32(backup, 80) != count ||
+                BitConverter.ToUInt32(backup, 88) != crc || Crc(entries, Sector) != crc ||
+                !entries.SequenceEqual(ReadBlocks(disk, last - 1, Sector)))
+                throw new InvalidOperationException("GPT 主副本不一致，已停止修复。");
+        }
+        for (int i = 0; i < count * 128; i += 128)
+        {
+            var type = GuidAt(entries, i);
+            if (type == Guid.Empty) continue;
+            var id = GuidAt(entries, i + 16);
+            FlashPartition part;
+            if (!rows.TryGetValue(id, out part) || type != part.Type || Encoding.Unicode.GetString(entries, i + 56, 72).TrimEnd('\0') != part.Name ||
+                BitConverter.ToInt64(entries, i + 32) != part.Offset / Sector ||
+                BitConverter.ToInt64(entries, i + 40) != (part.Offset + part.Size) / Sector - 1 ||
+                BitConverter.ToUInt64(entries, i + 48) != BitConverter.ToUInt64(layout, part.Entry + 64))
+                throw new InvalidOperationException("实盘 GPT 与安装计划不符，分区 GUID " + id);
+            rows.Remove(id);
+        }
+        if (rows.Count != 0) throw new InvalidOperationException("实盘 GPT 分区数量与安装计划不符。");
+        if (!misplaced) return false;
+        Put(h, 72, BitConverter.GetBytes(2L));
+        Put(h, 16, BitConverter.GetBytes(Crc(h, 92)));
+        disk.Position = Sector;
+        disk.Write(h, 0, Sector);
+        disk.Flush(true);
+        if (!h.SequenceEqual(ReadBlocks(disk, 1, Sector))) throw new IOException("主 GPT 表头修复后回读失败。");
+        return true;
+    }
+
+    public static void VerifyGpt(int number, byte[] expected, long size)
+    {
+        using (var disk = new FileStream(Open(number, false), FileAccess.Read))
+            CheckGpt(disk, expected, size, false);
+    }
+
+    public static bool Apply(int number, byte[] before, byte[] after, long size)
     {
         using (var handle = Open(number, true))
         {
@@ -213,6 +308,8 @@ public static class FlashDisk
             int returned;
             if (!DeviceIoControl(handle, 0x7c054, after, after.Length, null, 0, out returned, IntPtr.Zero))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
+            using (var disk = new FileStream(handle, FileAccess.ReadWrite))
+                return CheckGpt(disk, after, size, true);
         }
     }
 }

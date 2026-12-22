@@ -2,9 +2,9 @@
 setlocal
 if not "%~1"=="" exit /b 1
 set "RA_SCRIPT=%~f0"
-powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$s=[IO.File]::ReadAllText($env:RA_SCRIPT,[Text.Encoding]::UTF8); & ([scriptblock]::Create(($s -split '(?m)^# POWERSHELL\r?$',2)[1])) -ScriptPath $env:RA_SCRIPT"
+powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$s=[IO.File]::ReadAllText($env:RA_SCRIPT,[Text.Encoding]::UTF8); & ([scriptblock]::Create(($s -split '(?m)^:POWERSHELL\r?$',2)[1])) -ScriptPath $env:RA_SCRIPT"
 exit /b %errorlevel%
-# POWERSHELL
+:POWERSHELL
 param([string]$ScriptPath)
 $ErrorActionPreference='Stop'
 $admin=([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)

@@ -8,6 +8,7 @@ Set-StrictMode -Version 2
 $OutputEncoding = [Console]::OutputEncoding
 Add-Type -Path (Join-Path $PSScriptRoot 'Partition.cs') -ReferencedAssemblies @([ComponentModel.Win32Exception].Assembly.Location, [Collections.Generic.HashSet[Guid]].Assembly.Location)
 Add-Type -Path @((Join-Path $PSScriptRoot 'Tool.cs'), (Join-Path $PSScriptRoot 'Console.cs'), (Join-Path $PSScriptRoot 'ConsoleOutput.cs')) -ReferencedAssemblies @([Diagnostics.Process].Assembly.Location, [Text.RegularExpressions.Regex].Assembly.Location)
+. (Join-Path $PSScriptRoot 'RecIdentity.ps1')
 . (Join-Path $PSScriptRoot 'Bcd.ps1')
 . (Join-Path $PSScriptRoot 'Drivers.ps1')
 
@@ -29,6 +30,11 @@ function Disk-Info($d, [byte[]]$layout) {
 }
 function Test-Disk($d, $plan = $null) {
     if ($d.IsBoot -or $d.IsSystem -or $d.IsOffline -or $d.IsReadOnly -or $d.PartitionStyle -ne 'GPT' -or $d.LogicalSectorSize -ne 4096) { return $false }
+    if ($d.BusType -eq 'iSCSI') {
+        if (([string]$d.SerialNumber).Trim() -ne 'ACE5PRO000000001') { return $false }
+        $rec = Get-Rec
+        if (!$rec -or $rec.Number -ne $d.Number -or $rec.ReadOnly -or $rec.Offline) { return $false }
+    }
     return !$plan -or ($d.Size -eq $plan.DiskSize -and $d.SerialNumber -eq $plan.Serial -and $d.UniqueId -eq $plan.UniqueId -and
         $d.FriendlyName -eq $plan.FriendlyName -and $d.LogicalSectorSize -eq $plan.SectorSize)
 }
@@ -49,10 +55,13 @@ function Write-Layout($plan) {
     try {
         Set-Disk -Number $plan.DiskNumber -IsOffline $true
         $offline = $true
-        [FlashDisk]::Apply($plan.DiskNumber,$plan.Before,$plan.After)
+        if ([FlashDisk]::Apply($plan.DiskNumber,$plan.Before,$plan.After,$plan.DiskSize)) {
+            Write-Host '已核对备份 GPT 和全部分区，主表头已修正为指向 LBA 2。'
+        }
     } finally { if ($offline) { Set-Disk -Number $plan.DiskNumber -IsOffline $false } }
     Update-Disk -Number $plan.DiskNumber
     Assert-Layout $plan $plan.After
+    [FlashDisk]::VerifyGpt($plan.DiskNumber,$plan.After,$plan.DiskSize)
 }
 function Find-Partition($plan, $entry) {
     $parts = @(Get-Partition -DiskNumber $plan.DiskNumber | Where-Object { $_.Guid -and [Guid]$_.Guid -eq $entry.Id })
@@ -83,7 +92,7 @@ function Load-Plan($request) {
         $layout = [FlashDisk]::ReadLayout($d.Number)
         if ([FlashDisk]::GuidAt($layout,8) -eq [FlashDisk]::GuidAt($plan.Before,8)) { $found += $d }
     }
-    if ($found.Count -ne 1) { throw '无法按唯一身份找到原来的目标磁盘；请重新连接手机的大容量存储' }
+    if ($found.Count -ne 1) { throw '无法按唯一身份找到原来的目标磁盘；请重新连接手机磁盘' }
     $plan.DiskNumber = $found[0].Number
     return $plan
 }
@@ -177,7 +186,7 @@ function Install-Drivers([string]$directory, [string]$image) {
 try {
     if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw '需要管理员权限' }
     $q = Get-Content -LiteralPath $RequestPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($q.Action -in 'ApplyImage','ConfigureBoot','Drivers') {
+    if ($q.Action -in 'ApplyImage','PrepareAls','ConfigureBoot','Drivers') {
         $plan = Load-Plan $q
         $target = Assert-Target $plan $q.Targets
     }
@@ -230,10 +239,24 @@ try {
             Prepare-Targets $plan
             Get-Targets $plan $true
         }
-        'ReadTargets' {
-            Get-Targets (Load-Plan $q) $true
+        'InstalledDisk' {
+            $plan = Load-Plan $q
+            [void](Assert-Target $plan $q.Targets)
+            $disk = Get-Disk -Number $plan.DiskNumber
+            if ($disk.BusType -eq 'iSCSI') {
+                $current = Get-Rec
+                if (!$current -or $current.Number -ne $plan.DiskNumber) { throw '安装目标与无线会话不符' }
+                $current
+            } else {
+                [pscustomobject]@{Number=-1}
+            }
         }
-        'ApplyImage' {
+        'ReadTargets' {
+            $plan = Load-Plan $q
+            [FlashDisk]::VerifyGpt($plan.DiskNumber,$plan.After,$plan.DiskSize)
+            Get-Targets $plan $true
+        }
+        { $_ -in 'ApplyImage','PrepareAls' } {
             $als = [FlashDisk]::Find($plan.After,'als')
             $imageBytes = Check-Wim $q.Settings $als.Size
             $volume = Get-Volume -DriveLetter $target.WindowsRoot[0]
@@ -241,15 +264,17 @@ try {
                 if ((Get-Volume -FilePath $source).Path -eq $volume.Path) { throw '安装源不能位于将要格式化的 als 分区' }
             }
             [void](Assert-Target $plan $target)
-            Write-Host "正在格式化 als：$($target.WindowsRoot)"
-            Find-Partition $plan $als | Format-Volume -FileSystem NTFS -NewFileSystemLabel als -Force -Confirm:$false | Out-Host
-            [void](Assert-Target $plan $target)
-            if ([IO.DriveInfo]::new($target.WindowsRoot).AvailableFreeSpace -lt $imageBytes) { throw '格式化后目标卷可用空间不足' }
-            [void](Invoke-Tool 'dism.exe' @('/Apply-Image',('/ImageFile:'+$q.Settings.WimPath),('/Index:'+$q.Settings.ImageIndex),('/ApplyDir:'+$target.WindowsRoot)))
-            [void](Assert-Target $plan $target)
-            $windows = Join-Path $target.WindowsRoot 'Windows'
-            Assert-Arm64 $windows
-            if (-not (Test-Path -LiteralPath (Join-Path $windows 'System32\config\SOFTWARE') -PathType Leaf)) { throw '部署后缺少 SOFTWARE 注册表文件' }
+            if ($q.Action -eq 'ApplyImage') {
+                Write-Host "正在格式化 als：$($target.WindowsRoot)"
+                Find-Partition $plan $als | Format-Volume -FileSystem NTFS -NewFileSystemLabel als -Force -Confirm:$false | Out-Host
+                [void](Assert-Target $plan $target)
+                if ([IO.DriveInfo]::new($target.WindowsRoot).AvailableFreeSpace -lt $imageBytes) { throw '格式化后目标卷可用空间不足' }
+                [void](Invoke-Tool 'dism.exe' @('/Apply-Image',('/ImageFile:'+$q.Settings.WimPath),('/Index:'+$q.Settings.ImageIndex),('/ApplyDir:'+$target.WindowsRoot)))
+                [void](Assert-Target $plan $target)
+                $windows = Join-Path $target.WindowsRoot 'Windows'
+                Assert-Arm64 $windows
+                if (-not (Test-Path -LiteralPath (Join-Path $windows 'System32\config\SOFTWARE') -PathType Leaf)) { throw '部署后缺少 SOFTWARE 注册表文件' }
+            }
             $target
         }
         'ConfigureBoot' {
@@ -278,6 +303,8 @@ try {
         }
         'Drivers' {
             Assert-Arm64 (Join-Path $target.WindowsRoot 'Windows')
+            Install-FlashCertificate $target.WindowsRoot $q.Settings.FirmwareRoot
+            [void](Assert-Target $plan $target)
             Install-Drivers $q.Settings.DriverRoot $target.WindowsRoot
             [void](Assert-Target $plan $target)
             Install-FlashCalibration $q.Settings.FirmwareRoot $q.CalibrationId $target.WindowsRoot

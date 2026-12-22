@@ -13,24 +13,16 @@ public sealed class AndroidService(ICommandRunner runner, FlashSettings settings
 
     public static string MatchModel(Dictionary<string, string> properties)
     {
-        var model = properties.GetValueOrDefault("ro.product.model", "");
-        if (model != "PKR110" || properties.GetValueOrDefault("ro.product.brand", "") != "OnePlus" ||
-            properties.GetValueOrDefault("ro.product.manufacturer", "") != "OnePlus" ||
-            new[] { "ro.product.vendor.model", "ro.product.odm.model", "ro.product.bootimage.model" }
-                .Any(key => properties.TryGetValue(key, out var value) && value != "PKR110"))
+        var model = new[] { "ro.product.vendor.model", "ro.product.odm.model", "ro.product.model" }
+            .Select(key => properties.GetValueOrDefault(key)).FirstOrDefault(value => !string.IsNullOrEmpty(value));
+        if (model != "PKR110")
             throw new InvalidOperationException($"仅支持一加 Ace 5 Pro（PKR110），当前设备机型不符或无法确认：{model}。禁止刷机。");
         return model;
     }
 
-    public static string MatchVersion(Dictionary<string, string> properties)
-    {
-        var versions = new[] { "ro.build.display.id", "ro.build.display.id.show", "ro.build.version.ota" }
-            .Select(key => properties.GetValueOrDefault(key, "").Trim())
-            .Where(value => Regex.IsMatch(value, @"\APKR110_\d+\.\d+\.\d+\.\d+\(\w+\)\z"))
-            .Distinct(StringComparer.Ordinal).ToArray();
-        if (versions.Length != 1) throw new InvalidOperationException("无法唯一确认 PKR110 的 ColorOS 版本。");
-        return versions[0];
-    }
+    public static string BuildVersion(Dictionary<string, string> properties) =>
+        properties.GetValueOrDefault("ro.build.display.id") is { Length: > 0 } id
+            ? id : properties.GetValueOrDefault("ro.build.fingerprint", "");
 
     public static string ParseSlot(string value) => value.Trim() switch
     {
@@ -61,11 +53,15 @@ public sealed class AndroidService(ICommandRunner runner, FlashSettings settings
 
     private static long Bytes(string sectors) => checked(long.Parse(sectors, CultureInfo.InvariantCulture) * 512);
 
+    private static string PartitionId(string value) =>
+        Guid.TryParseExact(value, "D", out var id) && id != Guid.Empty ? id.ToString() :
+            throw new InvalidDataException("无法读取有效的 GPT 分区 GUID，已停止。");
+
     public static AndroidDisk ParseDisk(string output)
     {
         var disk = Records(output, "DISK", 6).Single();
         var parts = Records(output, "PART", 7).Select(p => new AndroidPartition(p[1], p[2],
-            int.Parse(p[3], CultureInfo.InvariantCulture), Bytes(p[4]), Bytes(p[5]), Guid.Parse(p[6]).ToString())).OrderBy(p => p.Offset).ToArray();
+            int.Parse(p[3], CultureInfo.InvariantCulture), Bytes(p[4]), Bytes(p[5]), PartitionId(p[6]))).OrderBy(p => p.Offset).ToArray();
         var bounds = Convert.FromBase64String(disk[5]);
         if (bounds.Length != 16) throw new InvalidDataException("GPT 可用范围无效。");
         var sector = int.Parse(disk[3], CultureInfo.InvariantCulture);
@@ -81,7 +77,7 @@ public sealed class AndroidService(ICommandRunner runner, FlashSettings settings
         foreach (var part in parts)
         {
             if (part.Number < 1 || part.Offset < cursor || part.Size <= 0 || part.Offset > end - part.Size ||
-                part.Offset % sector != 0 || part.Size % sector != 0 || Guid.Parse(part.Guid) == Guid.Empty)
+                part.Offset % sector != 0 || part.Size % sector != 0)
                 throw new InvalidOperationException("Android 分区范围或身份无效。");
             cursor = checked(part.Offset + part.Size);
         }
@@ -100,10 +96,10 @@ public sealed class AndroidService(ICommandRunner runner, FlashSettings settings
     public static AndroidBootPartition[] ParseBootPartitions(string output, string slot)
     {
         slot = ParseSlot(slot);
-        var parts = Records(output, "BOOT", 5).Select(p => new AndroidBootPartition(p[1], p[2], Bytes(p[3]), Guid.Parse(p[4]).ToString()))
+        var parts = Records(output, "BOOT", 5).Select(p => new AndroidBootPartition(p[1], p[2], Bytes(p[3]), PartitionId(p[4])))
             .OrderBy(p => p.Name, StringComparer.Ordinal).ToArray();
         if (parts.Length != 2 || parts[0].Name != "boot_" + slot || parts[1].Name != "uefi_" + slot ||
-            parts.Any(p => !Regex.IsMatch(p.BlockPath, @"\A/dev/block/[A-Za-z0-9_-]+\z") || p.Size <= 0 || p.Size % 4096 != 0 || Guid.Parse(p.Guid) == Guid.Empty) ||
+            parts.Any(p => !Regex.IsMatch(p.BlockPath, @"\A/dev/block/[A-Za-z0-9_-]+\z") || p.Size <= 0 || p.Size % 4096 != 0) ||
             parts[0].BlockPath == parts[1].BlockPath || parts[0].Guid == parts[1].Guid)
             throw new InvalidOperationException("无法唯一确认当前槽位的 boot / uefi 分区身份与容量。");
         return parts;
@@ -119,7 +115,7 @@ public sealed class AndroidService(ICommandRunner runner, FlashSettings settings
         if (string.IsNullOrWhiteSpace(serial)) serial = props.GetValueOrDefault("ro.boot.serialno", transport);
         if (string.IsNullOrWhiteSpace(serial) || serial.Contains(':')) throw new InvalidOperationException("无法读取手机硬件序列号。");
         var model = MatchModel(props);
-        var version = MatchVersion(props);
+        var version = BuildVersion(props);
         var slot = ParseSlot(props.GetValueOrDefault("ro.boot.slot_suffix", ""));
         if (props.GetValueOrDefault("ro.boot.flash.locked") != "0" || props.GetValueOrDefault("ro.boot.vbmeta.device_state") != "unlocked")
             throw new InvalidOperationException("Bootloader 未解锁或无法确认解锁状态，禁止刷入。");

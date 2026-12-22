@@ -74,7 +74,7 @@ public static class PayloadFiles
     {
         var files = List(root);
         var infs = files.Where(path => Path.GetExtension(path).Equals(".inf", StringComparison.OrdinalIgnoreCase)).ToArray();
-        foreach (var name in new[] { "jiiov_fp.inf", "qcom_gh.inf" })
+        foreach (var name in new[] { "jiiov_fp.inf", "nxp_nfc.inf", "sia9177.inf", "qcom_bt.inf", "qcom_cam.inf", "qcom_cam_video.inf", "qcom_cpupwr.inf", "qcom_ddrpwr.inf", "qcom_gh.inf", "qcom_gnss.inf", "qcom_gpu.inf", "qcom_ir.inf", "qcom_keys.inf", "qcom_modem.inf", "qcom_npu.inf", "qcom_npu_mcdm.inf", "hummer.inf", "hummer_components.inf", "qcom_sensors.inf", "qcom_sensors_cx.inf", "qcom_smmu.inf", "qcom_thermal.inf", "qcom_ucm.inf", "qcom_ufx.inf", "qcom_urs.inf", "qcom_wlan.inf", "qcom_wwan.inf", "syna_touch.inf", "ti_batt.inf" })
             if (!infs.Any(path => Path.GetFileName(path).Equals(name, StringComparison.OrdinalIgnoreCase)))
                 throw new InvalidOperationException($"缺少驱动包：{name}");
         if (infs.Select(Path.GetFileName).Distinct(StringComparer.OrdinalIgnoreCase).Count() != infs.Length)

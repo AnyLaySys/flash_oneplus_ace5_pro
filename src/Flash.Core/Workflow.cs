@@ -17,6 +17,11 @@ public sealed class Workflow
         Directory.CreateDirectory(session.RunDirectory);
         windows = new(runner, scripts, session.RunDirectory);
     }
+    public static void ValidatePayload(FlashSettings settings)
+    {
+        RuntimeInstaller.ValidateInputs(settings.FirmwareRoot, settings.DriverRoot);
+        OfflineApps.Validate(AppRoot);
+    }
     public void Save() => JsonFiles.Write(Path.Combine(Session.RunDirectory, "session.json"), Session);
     private void Checkpoint(Stage stage)
     {
@@ -187,6 +192,7 @@ public sealed class Workflow
                 AndroidRecovery.StageImage(Session.Settings, Session.Device!, Session.RunDirectory);
                 return AndroidRecovery.HashImage(Path.Combine(Session.RunDirectory, AndroidRecovery.ImageName));
             });
+            if (plan.InstallMode != "Remove") await Task.Run(() => ValidatePayload(Session.Settings));
             Checkpoint(Stage.Partitioning);
             if (plan.InstallMode == "Remove")
             {
@@ -207,7 +213,7 @@ public sealed class Workflow
         });
     }
 
-    public async Task InstallAsync()
+    public async Task InstallAsync(RecDeployment? local = null, RecDeployment? display = null)
     {
         if (Session.Plan?.InstallMode == "Remove" || !CanInstall(Session.Stage))
         {
@@ -221,30 +227,55 @@ public sealed class Workflow
         {
             throw new InvalidOperationException("暂存的 Android boot 镜像已变化，请重新准备目标卷。");
         }
+        if (local == null && display != null)
+            await display.FollowAsync(log);
+        display ??= local;
         if (Session.Stage is Stage.Partitioned or Stage.Applying)
         {
-            await InstallStep("ApplyImage", Stage.Applying, Stage.ImageApplied, "Windows WIM 部署完成。");
+            if (local == null)
+                await InstallStep(display, 1, "正在部署系统镜像",
+                    "ApplyImage", Stage.Applying, Stage.ImageApplied, "Windows WIM 部署完成。");
+            else await Run(async () =>
+            {
+                var plan = Session.Plan ?? throw new InvalidOperationException("没有分区记录。");
+                Session.Settings.ValidateWim();
+                var volumes = await windows.CallAsync<TargetVolumes>("ReadTargets", Session.Settings, planXml: plan.PlanXml, mutating: true);
+                await local.ApplyAsync(scripts, Session.Settings, plan, volumes,
+                    () => windows.CallAsync<TargetVolumes>("PrepareAls", Session.Settings, planXml: plan.PlanXml, targets: volumes, mutating: true),
+                    () => Checkpoint(Stage.ImageApplied), log);
+                var restored = await windows.CallAsync<TargetVolumes>("ReadTargets", Session.Settings, planXml: plan.PlanXml, mutating: true);
+                if (restored.WindowsGuid != volumes.WindowsGuid || restored.EspGuid != volumes.EspGuid)
+                    throw new IOException("重连后分区身份已变化。");
+                Session.Targets = restored;
+            }, Stage.Applying);
         }
         if (Session.Stage is Stage.ImageApplied or Stage.Configuring)
-        {
-            await InstallStep("ConfigureBoot", Stage.Configuring, Stage.BootConfigured, "系统还原已禁用，BCD 配置完成。");
-        }
+            await InstallStep(display, 3, "正在创建 Windows 系统引导项",
+                "ConfigureBoot", Stage.Configuring, Stage.BootConfigured, "系统还原已禁用，BCD 配置完成。");
         if (Session.Stage is Stage.BootConfigured or Stage.InstallingFirmware)
-        {
-            await InstallStep("Firmware", Stage.InstallingFirmware, Stage.FirmwareInstalled, "固件、蓝牙地址与运行库安装完成。");
-        }
+            await InstallStep(display, 4, "正在安装固件",
+                "Firmware", Stage.InstallingFirmware, Stage.FirmwareInstalled, "固件与蓝牙地址安装完成。");
         if (Session.Stage is Stage.FirmwareInstalled or Stage.InstallingDrivers)
-        {
-            await InstallStep("Drivers", Stage.InstallingDrivers, Stage.InstallingAndroidRecovery, "驱动已离线入库，首次登录时将完成指纹与虚拟化设备绑定检查。");
-        }
+            await InstallStep(display, 5, "正在安装驱动",
+                "Drivers", Stage.InstallingDrivers, Stage.InstallingAndroidRecovery, "驱动已离线入库，首次登录时将完成指纹与虚拟化设备绑定检查。");
         if (Session.Stage == Stage.InstallingAndroidRecovery)
-        {
-            await InstallStep("AndroidRecovery", Stage.InstallingAndroidRecovery, Stage.InstallingApps, "已将 Android boot 镜像放到目标盘根目录。");
-        }
+            await InstallStep(display, 6, "正在复制 Android 启动映像到 als 分区",
+                "AndroidRecovery", Stage.InstallingAndroidRecovery, Stage.InstallingApps, "已将 Android boot 镜像放到目标盘根目录。");
         if (Session.Stage == Stage.InstallingApps)
-        {
-            await InstallStep("Apps", Stage.InstallingApps, Stage.Complete, "电池、电话、仿真和息屏应用已离线安装，回安卓.cmd 和快捷方式已写入公用桌面，电池应用登录自启已设置。可以断开大容量存储并重启手机。");
-        }
+            await InstallStep(display, 7, "正在安装应用",
+                "Apps", Stage.InstallingApps, Stage.Complete, "电池、通信、仿真、息屏和 USB 应用已离线安装，快捷方式已加入所有用户的开始菜单，回安卓.cmd 已写入公用桌面，电池应用登录自启已设置。");
+    }
+
+    public async Task<bool> DisconnectInstalledDiskAsync()
+    {
+        Require(Stage.Complete);
+        var plan = Session.Plan ?? throw new InvalidOperationException("缺少安装记录。");
+        var target = Session.Targets ?? throw new InvalidOperationException("缺少安装卷记录。");
+        var disk = await windows.CallAsync<RecDisk>("InstalledDisk", Session.Settings, planXml: plan.PlanXml, targets: target);
+        if (disk.Number < 0) return false;
+        log($"正在将无线磁盘 {disk.Number} 脱机并断开 iSCSI 会话。");
+        await new RecStorage(scripts, log).DisconnectAsync(disk);
+        return true;
     }
 
     private void RequireModemBackup()
@@ -253,11 +284,13 @@ public sealed class Workflow
         if (Session.Plan?.Disk.GptId != device.Disk.GptId) throw new InvalidOperationException("目标磁盘与本机基带数据不符。");
         _ = ModemBackup.Load(device);
     }
-    private Task InstallStep(string action, Stage writing, Stage completed, string message) => Run(async () =>
+    private Task InstallStep(RecDeployment? display, byte step, string title, string action, Stage writing,
+        Stage completed, string message) => Run(async () =>
     {
+        if (display != null) await display.ShowAsync(step, title);
         log(action switch { "ApplyImage" => "开始格式化 als 并部署 Windows 镜像。", "ConfigureBoot" => "开始禁用系统还原并配置 BCD。",
-            "Firmware" => "开始安装固件、蓝牙地址与运行库。", "Drivers" => "开始通过 DISM 安装全部驱动。",
-            "AndroidRecovery" => "开始复制 Android 回刷镜像。", _ => "开始离线安装电池、电话、息屏和仿真应用。" });
+            "Firmware" => "开始安装固件与蓝牙地址。", "Drivers" => "开始通过 DISM 安装全部驱动。",
+            "AndroidRecovery" => "开始复制 Android 回刷镜像。", _ => "开始离线安装电池、通信、息屏、仿真和 USB 应用。" });
         if (action == "ApplyImage") Session.Settings.ValidateWim();
         else if (action == "Drivers") PayloadFiles.CheckDrivers(Session.Settings.DriverRoot);
         var plan = Session.Plan ?? throw new InvalidOperationException("没有分区记录。");
@@ -265,8 +298,8 @@ public sealed class Workflow
         Session.Targets = await ReadTargets();
         if (action == "Firmware")
         {
-            await new RuntimeInstaller(runner, log).InstallAsync(Session.Settings.FirmwareRoot, Session.Settings.DriverRoot,
-                Path.Combine(Session.Targets.WindowsRoot, "Windows"), Session.Settings.BluetoothAddress);
+            await Task.Run(() => new RuntimeInstaller(log).Install(Session.Settings.FirmwareRoot, Session.Settings.DriverRoot,
+                Path.Combine(Session.Targets.WindowsRoot, "Windows"), Session.Settings.BluetoothAddress));
             Session.Targets = await ReadTargets();
             ModemBackup.Install(Session.Device!, Session.Targets.WindowsRoot);
             log("本机 NV、EFS、射频校准和授权已写入目标 Windows，并通过校验。");
@@ -278,6 +311,11 @@ public sealed class Workflow
                 path => AndroidRecovery.InstallScript(scripts, Session.Device!, Session.Targets, Session.AndroidBootHash, path)));
         else Session.Targets = await windows.CallAsync<TargetVolumes>(action, Session.Settings, planXml: plan.PlanXml, targets: Session.Targets, mutating: true,
             calibrationId: action == "Drivers" ? Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Session.Device!.Serial))) : null);
+        if (action is "Apps" or "AndroidRecovery" or "Firmware")
+        {
+            var actual = await ReadTargets();
+            if (actual != Session.Targets) throw new InvalidOperationException("安装期间目标卷已变化，已停止。");
+        }
         Session.Stage = completed;
         log(message);
     }, writing);

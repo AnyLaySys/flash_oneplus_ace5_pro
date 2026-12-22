@@ -4,6 +4,27 @@
     try { & $action $mount }
     finally { [void](Invoke-Tool 'reg.exe' @('unload',"HKLM\$mount")) }
 }
+function Install-FlashCertificate([string]$image, [string]$firmware) {
+    $path = Join-Path $firmware 'AnyLaySys.cer'
+    $bytes = [IO.File]::ReadAllBytes($path)
+    $hash = [Security.Cryptography.SHA256]::Create()
+    try {
+        if ([BitConverter]::ToString($hash.ComputeHash($bytes)).Replace('-','') -ne 'DA0C15C47F8511CE1D49CE3891D7760BF39AA68356E2ADD3E2C9C7043A7A56CC') { throw '驱动证书校验失败' }
+    } finally { $hash.Dispose() }
+    $cert = [Security.Cryptography.X509Certificates.X509Certificate2]::new($bytes)
+    try {
+        $blob = $cert.Export([Security.Cryptography.X509Certificates.X509ContentType]::SerializedCert)
+        Use-Hive $image SOFTWARE { param($mount)
+            foreach ($store in 'ROOT','TrustedPublisher') {
+                $key = [Microsoft.Win32.Registry]::LocalMachine.CreateSubKey("$mount\Microsoft\SystemCertificates\$store\Certificates\$($cert.Thumbprint)")
+                try {
+                    $key.SetValue('Blob',$blob,[Microsoft.Win32.RegistryValueKind]::Binary)
+                    if ([Convert]::ToBase64String($key.GetValue('Blob')) -cne [Convert]::ToBase64String($blob)) { throw "驱动证书回读失败：$store" }
+                } finally { $key.Dispose() }
+            }
+        }
+    } finally { $cert.Dispose() }
+}
 function Get-FlashPackage([IO.FileInfo]$inf, [string]$image, [string[]]$firmware = @()) {
     $name = $inf.BaseName
     $hashes = @{}

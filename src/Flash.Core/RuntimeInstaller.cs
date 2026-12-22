@@ -2,12 +2,10 @@ using System.Security.Cryptography;
 
 namespace Flash.Core;
 
-public sealed record RuntimeFile(string? Source, string Target, byte[]? Bytes = null, bool Protected = false);
+public sealed record RuntimeFile(string? Source, string Target, byte[]? Bytes = null);
 
-public sealed class RuntimeInstaller(ICommandRunner runner, Action<string> log)
+public sealed class RuntimeInstaller(Action<string> log)
 {
-    public static readonly string[] RuntimeNames = new[] { "qcom_d3d12_arm64.dll", "qcom_d3d12core_arm64.dll", "qcom_dxgi_arm64.dll", "qcom_d3d12_x64.dll", "qcom_d3d12core_x64.dll", "qcom_dxgi_x64.dll", "d3d12.dll" };
-
     public static (string Source, string Relative)[] FirmwareFiles()
     {
         List<(string, string)> files = [];
@@ -27,12 +25,12 @@ public sealed class RuntimeInstaller(ICommandRunner runner, Action<string> log)
     {
         foreach (var file in FirmwareFiles()) PayloadFiles.CheckFile(Path.Combine(firmwareRoot, file.Source));
         PayloadFiles.CheckDrivers(driverRoot);
-        foreach (var name in RuntimeNames)
-        {
-            var path = Path.Combine(driverRoot, "qcom-gpu", name);
-            if (PayloadFiles.Machine(path) != (name.Contains("x64", StringComparison.Ordinal) ? 0x8664 : 0xaa64))
-                throw new InvalidOperationException("运行库架构错误：" + path);
-        }
+        foreach (var file in new[] { "install-mtp.ps1", "usbfn.reg", "qcom_mtp.sys" })
+            PayloadFiles.CheckFile(Path.Combine(driverRoot, "qcom-ucm", file));
+        var certificate = Path.Combine(firmwareRoot, "AnyLaySys.cer");
+        PayloadFiles.CheckFile(certificate);
+        if (Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(certificate))) != "DA0C15C47F8511CE1D49CE3891D7760BF39AA68356E2ADD3E2C9C7043A7A56CC")
+            throw new InvalidDataException("驱动签名证书不匹配。");
     }
 
     public static RuntimeFile[] Plan(string firmwareRoot, string driverRoot, string windows, string bluetooth)
@@ -58,10 +56,9 @@ public sealed class RuntimeInstaller(ICommandRunner runner, Action<string> log)
         byte[] bytes = (from value2 in bluetooth.Split(':')
             select Convert.ToByte(value2, 16)).Reverse().ToArray();
         list.Add(new RuntimeFile(null, Path.Combine(targetRoot, "System32", "drivers", "wcn7861-bt", "address.bin"), bytes));
-        foreach (var text in RuntimeNames)
-        {
-            list.Add(new RuntimeFile(Path.Combine(driverRoot, "qcom-gpu", text), Path.Combine(targetRoot, "System32", text), null, text == "d3d12.dll"));
-        }
+        foreach (var folder in new[] { "qcom-ucm", "qcom-urs" })
+            foreach (var file in PayloadFiles.List(Path.Combine(driverRoot, folder)))
+                list.Add(new RuntimeFile(file, Path.Combine(targetRoot, "Setup", "USB", Path.GetRelativePath(driverRoot, file))));
         foreach (RuntimeFile item in list)
         {
             if (!item.Target.StartsWith(targetRoot, StringComparison.OrdinalIgnoreCase))
@@ -77,7 +74,7 @@ public sealed class RuntimeInstaller(ICommandRunner runner, Action<string> log)
         return list.ToArray();
     }
 
-    public async Task InstallAsync(string firmwareRoot, string driverRoot, string windows, string bluetooth)
+    public void Install(string firmwareRoot, string driverRoot, string windows, string bluetooth)
     {
         foreach (var file in Plan(firmwareRoot, driverRoot, windows, bluetooth))
         {
@@ -87,24 +84,6 @@ public sealed class RuntimeInstaller(ICommandRunner runner, Action<string> log)
             if (bytes != null)
             {
                 File.WriteAllBytes(file.Target, bytes);
-            }
-            else if (file.Protected && File.Exists(file.Target))
-            {
-                var command = new Command(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "robocopy.exe"), [
-                    Path.GetDirectoryName(file.Source!)!,
-                    Path.GetDirectoryName(file.Target)!,
-                    Path.GetFileName(file.Target),
-                    "/B",
-                    "/COPY:D",
-                    "/IS",
-                    "/R:0",
-                    "/W:0"
-                ], TimeSpan.FromMinutes(10L), Mutating: true);
-                var commandResult = await runner.RunAsync(command);
-                if (commandResult.ExitCode < 0 || commandResult.ExitCode >= 8)
-                {
-                    throw new InvalidOperationException("运行库复制失败：" + commandResult.Output);
-                }
             }
             else
             {
