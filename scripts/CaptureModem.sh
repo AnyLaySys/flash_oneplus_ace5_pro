@@ -4,9 +4,7 @@ serial=$2
 slot=$3
 version=$4
 disk_guid=$5
-boot_path=$6
-boot_size=$7
-boot_guid=$8
+shift 5
 assert_device
 read_disk
 test "$guid" = "$disk_guid"
@@ -66,17 +64,16 @@ done
 tar -cf "$directory/modem.tar" efs/* pfm/licenses/*.pfm
 check_boot() {
     assert_device
-    assert_target "boot_$slot" "$boot_path" "$boot_size" "$boot_guid"
+    assert_target "boot_$slot" "$@"
 }
-check_boot
-boot_image="$directory/android-boot.img"
-dd if="$boot_path" of="$boot_image" bs=1048576 2>/dev/null
-test "$(stat -c %s "$boot_image")" -eq "$boot_size"
-cmp -s "$boot_image" "$boot_path"
-check_boot
-boot_hash=$(sha256sum "$boot_image")
-chown 2000:2000 "$directory/modem.tar" "$boot_image"
-chmod 600 "$directory/modem.tar" "$boot_image"
-printf 'BOOT_CAPTURE|%s\n' "${boot_hash%% *}"
+image="$directory/boot.img"
+check_boot "$@"
+dd if="$1" of="$image" bs=1048576 2>/dev/null
+test "$(stat -c %s "$image")" -eq "$2"
+cmp -s "$image" "$1"
+check_boot "$@"
+hash=$(sha256sum "$image")
+printf 'IMAGE|boot|%s\n' "${hash%% *}"
+chown 2000:2000 "$directory/modem.tar" "$image"
 printf 'BT|%s\n' "$(settings get secure bluetooth_address 2>/dev/null || true)"
 printf 'MODEM_CAPTURE_OK\n'

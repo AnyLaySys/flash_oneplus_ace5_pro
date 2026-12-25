@@ -14,7 +14,7 @@ internal static class OfflineApps
     private static readonly App[] Apps =
     [
         Battery,
-        new(Path.Combine("usb", "dev"), "USB.exe", "USB", "UsbNetwork.dll", "OemVista.inf", "tap0901.cat", "tap0901.sys"),
+        new(Path.Combine("usb", "dev"), "USB.exe", "USB", "UsbDevice.dll", "OemVista.inf", "tap0901.cat", "tap0901.sys"),
         new("emulation", "Emulation.exe", "仿真", "Share.ps1"),
         new("telephony", "Telephony.exe", "通信", "e_sqlite3.dll"),
         new("scr-off", "ScrOff.exe", "息屏", "Microsoft.Graphics.Canvas.dll")

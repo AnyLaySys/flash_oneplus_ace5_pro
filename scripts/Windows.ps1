@@ -55,9 +55,7 @@ function Write-Layout($plan) {
     try {
         Set-Disk -Number $plan.DiskNumber -IsOffline $true
         $offline = $true
-        if ([FlashDisk]::Apply($plan.DiskNumber,$plan.Before,$plan.After,$plan.DiskSize)) {
-            Write-Host '已核对备份 GPT 和全部分区，主表头已修正为指向 LBA 2。'
-        }
+        [FlashDisk]::Apply($plan.DiskNumber,$plan.Before,$plan.After,$plan.DiskSize)
     } finally { if ($offline) { Set-Disk -Number $plan.DiskNumber -IsOffline $false } }
     Update-Disk -Number $plan.DiskNumber
     Assert-Layout $plan $plan.After

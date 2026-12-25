@@ -97,11 +97,10 @@ public sealed class AndroidService(ICommandRunner runner, FlashSettings settings
     {
         slot = ParseSlot(slot);
         var parts = Records(output, "BOOT", 5).Select(p => new AndroidBootPartition(p[1], p[2], Bytes(p[3]), PartitionId(p[4])))
-            .OrderBy(p => p.Name, StringComparer.Ordinal).ToArray();
-        if (parts.Length != 2 || parts[0].Name != "boot_" + slot || parts[1].Name != "uefi_" + slot ||
-            parts.Any(p => !Regex.IsMatch(p.BlockPath, @"\A/dev/block/[A-Za-z0-9_-]+\z") || p.Size <= 0 || p.Size % 4096 != 0) ||
-            parts[0].BlockPath == parts[1].BlockPath || parts[0].Guid == parts[1].Guid)
-            throw new InvalidOperationException("无法唯一确认当前槽位的 boot / uefi 分区身份与容量。");
+            .ToArray();
+        if (parts.Length != 1 || parts[0].Name != "boot_" + slot ||
+            !Regex.IsMatch(parts[0].BlockPath, @"\A/dev/block/[A-Za-z0-9_-]+\z") || parts[0].Size <= 0 || parts[0].Size % 4096 != 0)
+            throw new InvalidOperationException("无法唯一确认当前槽位的 boot 分区身份与容量。");
         return parts;
     }
 
@@ -159,25 +158,26 @@ public sealed class AndroidService(ICommandRunner runner, FlashSettings settings
             {
                 var output = await RunScript(device, "CaptureModem", [dir, device.Serial, device.Slot, device.Version,
                     Convert.ToBase64String(Guid.Parse(device.Disk.GptId).ToByteArray()), boot.BlockPath, boot.Size.ToString(CultureInfo.InvariantCulture), boot.Guid]);
-                var captures = Regex.Matches(output, @"(?m)^BOOT_CAPTURE\|([0-9a-f]{64})[ \t\r]*$");
-                if (captures.Count != 1) throw new InvalidDataException("Android Boot 镜像提取未完成。");
-                var hash = captures[0].Groups[1].Value;
+                var hashes = Records(output, "IMAGE", 3).ToArray();
+                if (hashes.Length != 1 || hashes[0][1] != "boot")
+                    throw new InvalidDataException("Boot 备份未完成。");
+                var hash = hashes[0][2];
                 var backup = new ModemBackup
                 {
                     Serial = device.Serial, DiskGuid = device.Disk.GptId,
                     UserdataGuid = device.Disk.Partitions.Single(p => p.Name == "userdata").Guid,
                     Version = device.Version, Slot = device.Slot, CapturedAt = DateTimeOffset.UtcNow, Files = ModemBackup.ParseFiles(output)
                 };
-                async Task<string> Pull(string name)
+                async Task<string> Pull(string name, string? destination = null)
                 {
-                    var path = Path.Combine(local, name);
+                    var path = Path.Combine(local, destination ?? name);
                     await Execute(true, "-s", device.AdbTransport, "pull", dir + "/" + name, path);
                     return path;
                 }
                 var archive = await Pull("modem.tar");
                 backup.Extract(archive, local);
                 File.Delete(archive);
-                var image = await Pull(AndroidRecovery.CapturedImageName);
+                var image = await Pull(AndroidRecovery.ImageName, AndroidRecovery.CapturedImageName);
                 await Task.Run(() => AndroidRecovery.ValidateCapture(image, boot.Size, hash, settings.BootPath));
                 var manifest = Path.Combine(local, "manifest.json");
                 JsonFiles.Write(manifest, backup);
@@ -196,33 +196,24 @@ public sealed class AndroidService(ICommandRunner runner, FlashSettings settings
         var current = await InspectAsync();
         if (current.Serial != expected.Serial || current.Version != expected.Version || current.Slot != expected.Slot ||
             current.Disk.GptId != expected.Disk.GptId || current.Disk.Size != expected.Disk.Size || current.Disk.UsableEnd != expected.Disk.UsableEnd ||
-            !current.Disk.Partitions.SequenceEqual(expected.Disk.Partitions) || !current.BootPartitions.SequenceEqual(expected.BootPartitions))
+            !current.Disk.Partitions.SequenceEqual(expected.Disk.Partitions) || AndroidRecovery.BootPartition(current) != AndroidRecovery.BootPartition(expected))
             throw new InvalidOperationException("设备、版本、槽位或分区已变化，请重新检查。");
-        var images = new[] { (Name: "uefi", Path: settings.UefiPath), (Name: "boot", Path: settings.BootPath) };
-        var args = new List<string> { current.Slot, current.Serial, current.Version };
-        foreach (var (name, path) in images)
-        {
-            var part = current.BootPartitions.Single(p => p.Name == name + "_" + current.Slot);
-            using var stream = File.OpenRead(path);
-            if (stream.Length <= 0 || stream.Length > part.Size) throw new InvalidOperationException(part.Name + " 容量不足或镜像为空。");
-            if (name == "boot")
-            {
-                var header = new byte[8];
-                stream.ReadExactly(header);
-                if (!header.AsSpan().SequenceEqual("ANDROID!"u8)) throw new InvalidOperationException("boot 镜像缺少 ANDROID! 标记，禁止刷入。");
-                stream.Position = 0;
-            }
-            args.AddRange([part.BlockPath, part.Size.ToString(CultureInfo.InvariantCulture), part.Guid,
-                stream.Length.ToString(CultureInfo.InvariantCulture), Convert.ToHexStringLower(await SHA256.HashDataAsync(stream))]);
-        }
+        var part = AndroidRecovery.BootPartition(current);
+        using var stream = File.OpenRead(settings.BootPath);
+        if (stream.Length <= 0 || stream.Length > part.Size) throw new InvalidOperationException(part.Name + " 容量不足或镜像为空。");
+        var header = new byte[8];
+        stream.ReadExactly(header);
+        if (!header.AsSpan().SequenceEqual("ANDROID!"u8)) throw new InvalidOperationException("boot 镜像缺少 ANDROID! 标记，禁止刷入。");
+        stream.Position = 0;
+        var hash = Convert.ToHexStringLower(await SHA256.HashDataAsync(stream));
         await Execute(false, "-s", current.AdbTransport, "shell", "su -c " + Quote("set -eu; test \"$(id -u)\" = 0; for tool in dd cmp blockdev sha256sum head stat readlink sync; do command -v \"$tool\" >/dev/null || exit 1; done"));
         await WithDirectory(current, async dir =>
         {
-            foreach (var (name, path) in images)
-                await Execute(true, "-s", current.AdbTransport, "push", path, dir + "/" + name + ".img");
-            var result = await RunScript(current, "Flash", [dir, ..args]);
+            await Execute(true, "-s", current.AdbTransport, "push", settings.BootPath, dir + "/" + AndroidRecovery.ImageName);
+            var result = await RunScript(current, "Flash", [dir, current.Slot, current.Serial, current.Version,
+                part.BlockPath, part.Size.ToString(CultureInfo.InvariantCulture), part.Guid, stream.Length.ToString(CultureInfo.InvariantCulture), hash]);
             if (!result.Split('\n', StringSplitOptions.TrimEntries).Contains("FLASH_OK"))
-                throw new InvalidOperationException("boot / uefi 写入后的校验未完成，不会重启。");
+                throw new InvalidOperationException("boot 写入后的校验未完成，不会重启。");
         });
         await Execute(true, "-s", current.AdbTransport, "reboot");
     }

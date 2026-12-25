@@ -28,7 +28,7 @@ internal static class AndroidRecovery
     private static void VerifyCapture(Stream image, long size, string sha256)
     {
         if (image.Length != size || !Convert.ToHexString(SHA256.HashData(image)).Equals(sha256, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("本机 Android Boot 备份的大小或 SHA-256 不匹配，请重新检查 Android。");
+            throw new InvalidDataException("本机启动分区备份的大小或 SHA-256 不匹配，请重新检查 Android。");
         image.Position = 0;
     }
 

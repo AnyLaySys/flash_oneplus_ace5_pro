@@ -12,7 +12,5 @@ done
 printf 'BT|%s\n' "$(settings get secure bluetooth_address 2>/dev/null || true)"
 slot=$(getprop ro.boot.slot_suffix)
 case "$slot" in _a|_b) ;; *) exit 1 ;; esac
-for name in "uefi$slot" "boot$slot"; do
-    identify_target "$name"
-    printf 'BOOT|%s|%s|%s|%s\n' "$name" "$path" "$sectors" "$uuid"
-done
+identify_target "boot$slot"
+printf 'BOOT|%s|%s|%s|%s\n' "boot$slot" "$path" "$sectors" "$uuid"

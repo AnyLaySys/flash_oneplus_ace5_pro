@@ -245,7 +245,7 @@ public static class FlashDisk
         return h;
     }
 
-    static bool CheckGpt(FileStream disk, byte[] layout, long size, bool repair)
+    static void CheckGpt(FileStream disk, byte[] layout, long size, bool repair)
     {
         var rows = CheckedRows(layout, Sector, size).ToDictionary(r => r.Id);
         long last = size / Sector - 1;
@@ -284,14 +284,13 @@ public static class FlashDisk
             rows.Remove(id);
         }
         if (rows.Count != 0) throw new InvalidOperationException("实盘 GPT 分区数量与安装计划不符。");
-        if (!misplaced) return false;
+        if (!misplaced) return;
         Put(h, 72, BitConverter.GetBytes(2L));
         Put(h, 16, BitConverter.GetBytes(Crc(h, 92)));
         disk.Position = Sector;
         disk.Write(h, 0, Sector);
         disk.Flush(true);
         if (!h.SequenceEqual(ReadBlocks(disk, 1, Sector))) throw new IOException("主 GPT 表头修复后回读失败。");
-        return true;
     }
 
     public static void VerifyGpt(int number, byte[] expected, long size)
@@ -300,7 +299,7 @@ public static class FlashDisk
             CheckGpt(disk, expected, size, false);
     }
 
-    public static bool Apply(int number, byte[] before, byte[] after, long size)
+    public static void Apply(int number, byte[] before, byte[] after, long size)
     {
         using (var handle = Open(number, true))
         {
@@ -309,7 +308,7 @@ public static class FlashDisk
             if (!DeviceIoControl(handle, 0x7c054, after, after.Length, null, 0, out returned, IntPtr.Zero))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             using (var disk = new FileStream(handle, FileAccess.ReadWrite))
-                return CheckGpt(disk, after, size, true);
+                CheckGpt(disk, after, size, true);
         }
     }
 }

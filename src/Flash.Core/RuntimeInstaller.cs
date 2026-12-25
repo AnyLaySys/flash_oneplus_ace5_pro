@@ -25,8 +25,6 @@ public sealed class RuntimeInstaller(Action<string> log)
     {
         foreach (var file in FirmwareFiles()) PayloadFiles.CheckFile(Path.Combine(firmwareRoot, file.Source));
         PayloadFiles.CheckDrivers(driverRoot);
-        foreach (var file in new[] { "install-mtp.ps1", "usbfn.reg", "qcom_mtp.sys" })
-            PayloadFiles.CheckFile(Path.Combine(driverRoot, "qcom-ucm", file));
         var certificate = Path.Combine(firmwareRoot, "AnyLaySys.cer");
         PayloadFiles.CheckFile(certificate);
         if (Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(certificate))) != "DA0C15C47F8511CE1D49CE3891D7760BF39AA68356E2ADD3E2C9C7043A7A56CC")
@@ -56,9 +54,6 @@ public sealed class RuntimeInstaller(Action<string> log)
         byte[] bytes = (from value2 in bluetooth.Split(':')
             select Convert.ToByte(value2, 16)).Reverse().ToArray();
         list.Add(new RuntimeFile(null, Path.Combine(targetRoot, "System32", "drivers", "wcn7861-bt", "address.bin"), bytes));
-        foreach (var folder in new[] { "qcom-ucm", "qcom-urs" })
-            foreach (var file in PayloadFiles.List(Path.Combine(driverRoot, folder)))
-                list.Add(new RuntimeFile(file, Path.Combine(targetRoot, "Setup", "USB", Path.GetRelativePath(driverRoot, file))));
         foreach (RuntimeFile item in list)
         {
             if (!item.Target.StartsWith(targetRoot, StringComparison.OrdinalIgnoreCase))

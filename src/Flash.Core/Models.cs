@@ -9,7 +9,6 @@ public sealed record FlashSettings
 {
     [JsonIgnore]
     public string AdbPath { get; init; } = "adb/adb.exe";
-    public string UefiPath { get; init; } = "fw/uefi.img";
     public string BootPath { get; init; } = "fw/boot.img";
     public string AndroidBootPath { get; init; } = "";
     public string WimPath { get; init; } = "";
@@ -24,7 +23,7 @@ public sealed record FlashSettings
     public FlashSettings Resolve(string root) => this with
     {
         AdbPath = Path.GetFullPath("adb/adb.exe", root),
-        UefiPath = Path.GetFullPath(UefiPath, root), BootPath = Path.GetFullPath(BootPath, root),
+        BootPath = Path.GetFullPath(BootPath, root),
         AndroidBootPath = string.IsNullOrWhiteSpace(AndroidBootPath) ? "" : Path.GetFullPath(AndroidBootPath, root),
         WimPath = string.IsNullOrWhiteSpace(WimPath) ? "" : Path.GetFullPath(WimPath, root), FirmwareRoot = Path.GetFullPath(FirmwareRoot, root), DriverRoot = Path.GetFullPath(DriverRoot, root)
     };
@@ -54,7 +53,6 @@ public sealed record FlashSettings
         ValidateFile(AdbPath, "ADB 工具");
         ValidateFile(Path.Combine(Path.GetDirectoryName(AdbPath)!, "AdbWinApi.dll"), "ADB 运行库");
         ValidateFile(Path.Combine(Path.GetDirectoryName(AdbPath)!, "AdbWinUsbApi.dll"), "ADB 运行库");
-        ValidateFile(UefiPath, "UEFI 镜像");
         ValidateFile(BootPath, "Boot 镜像");
         ValidatePartitionSettings();
     }

@@ -115,7 +115,6 @@ public sealed partial class MainWindow : Window
         {
             LoadScripts();
             Settings = JsonFiles.Read<FlashSettings>(Path.Combine(Home, "config.json")).Resolve(Home);
-            UefiBox.Text = Settings.UefiPath;
             BootBox.Text = Settings.BootPath;
             WimBox.Text = Settings.WimPath;
             IndexBox.Text = Settings.ImageIndex.ToString();
@@ -193,7 +192,7 @@ public sealed partial class MainWindow : Window
             if (localApplying && session.Stage == Stage.Applying && line.StartsWith("EFR 已打开镜像", StringComparison.Ordinal))
             {
                 InstallProgressBar.IsIndeterminate = true;
-                InstallProgressText.Text = "EFR 加速安装";
+                InstallProgressText.Text = "加速安装";
             }
             if (InstallProgressPanel.Visibility == Visibility.Visible && lastProgressStage != session.Stage)
             {
@@ -244,7 +243,7 @@ public sealed partial class MainWindow : Window
 
     FlashSettings Read(bool sizes = true) => (Settings with
     {
-        InstallMode = ActionMode, UefiPath = UefiBox.Text.Trim(), BootPath = BootBox.Text.Trim(),
+        InstallMode = ActionMode, BootPath = BootBox.Text.Trim(),
         AndroidBootPath = AndroidBootBox.Text.Trim(), WimPath = ActionMode == "Remove" ? "" : WimBox.Text.Trim(),
         ImageIndex = int.TryParse(IndexBox.Text, out var index) ? index : 0,
         BluetoothAddress = BluetoothBox.Text.Trim(),
@@ -314,7 +313,7 @@ public sealed partial class MainWindow : Window
             Stage.Complete => FinishHint,
             Stage.Removed => "已归还分区空间。请使用已备份的 Android Boot 恢复启动，检查文件系统容量。",
             _ when busy => StageLabel,
-            Stage.Checked => "Android Boot 和基带已备份，可以刷入启动镜像。",
+            Stage.Checked => "Boot 和基带已备份，可以刷入启动镜像。",
             _ when !disk => "先连接设备或选择目标磁盘。",
             _ when !backup => "请先在 Android 模式检查设备，自动备份 Android Boot 和本机基带数据。",
             _ when !bootReady => "请补齐本机 Android Boot 备份。",
@@ -406,7 +405,7 @@ public sealed partial class MainWindow : Window
     async void Flash_Click(object sender, RoutedEventArgs e) => await Run(async () =>
     {
         Settings = Read();
-        if (await Confirm("刷入并重启", $"{DeviceFields.Text}\n将覆盖当前槽位的 UEFI 和 Boot。请确认镜像兼容并保留备份。"))
+        if (await Confirm("刷入并重启", $"{DeviceFields.Text}\n将覆盖当前槽位的 Boot。请确认镜像兼容并保留备份。"))
             await flow.FlashAsync();
     });
 
@@ -594,7 +593,7 @@ public sealed partial class MainWindow : Window
             if (password == null)
             {
                 var key = new PasswordBox { Header = "EFR 当前的 16 位连接密码", MaxLength = 16 };
-                var prompt = new ContentDialog { XamlRoot = Root.XamlRoot, Title = "EFR 加速安装", Content = key,
+                var prompt = new ContentDialog { XamlRoot = Root.XamlRoot, Title = "加速安装", Content = key,
                     PrimaryButtonText = "继续", CloseButtonText = "取消" };
                 if (await prompt.ShowAsync() != ContentDialogResult.Primary) return;
                 password = key.Password.Trim().ToUpperInvariant();

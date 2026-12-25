@@ -1,5 +1,4 @@
 {
-  "UefiPath": "fw/uefi.img",
   "BootPath": "fw/boot.img",
   "AndroidBootPath": "",
   "WimPath": "",

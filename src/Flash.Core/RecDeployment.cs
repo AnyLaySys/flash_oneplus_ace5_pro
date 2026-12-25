@@ -74,7 +74,7 @@ public sealed class RecDeployment(RecDisk disk, string password, Action<RecDisk?
         try { await client.ConnectAsync(IPAddress.Parse(disk.Address), 3261, connecting.Token); }
         catch (Exception ex) when (ex is SocketException or OperationCanceledException)
         {
-            throw new IOException("无法连接 EFR 的 TCP 3261 端口，请更新 EFR 或取消勾选「EFR 加速安装」。", ex);
+            throw new IOException("无法连接 EFR 的 TCP 3261 端口，请更新 EFR 或取消勾选「加速安装」。", ex);
         }
         client.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
         return client.GetStream();

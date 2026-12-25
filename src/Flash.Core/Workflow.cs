@@ -47,28 +47,19 @@ public sealed class Workflow
     {
         if (!stages.Contains(Session.Stage)) throw new InvalidOperationException("当前阶段不允许此操作。");
     }
-    private async Task<List<FileStream>> LockInputs(bool record)
+    private async Task<FileStream> LockBoot(bool record)
     {
-        var input = new[] { Session.Settings.UefiPath, Session.Settings.BootPath }
-            .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToArray();
-        if (record) Session.InputHashes.Clear();
-        else if (!input.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(Session.InputHashes.Keys))
-            throw new InvalidOperationException("刷入镜像已变化，请重新检查。");
-        var handles = new List<FileStream>();
+        var path = Session.Settings.BootPath;
+        var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1048576, FileOptions.Asynchronous | FileOptions.SequentialScan);
         try
         {
-            foreach (var path in input)
-            {
-                var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1048576, FileOptions.Asynchronous | FileOptions.SequentialScan);
-                handles.Add(file);
-                var hash = Convert.ToHexString(await SHA256.HashDataAsync(file));
-                if (record) Session.InputHashes[path] = hash;
-                else if (!Session.InputHashes.TryGetValue(path, out var expected) || hash != expected)
-                    throw new InvalidOperationException($"刷入镜像已变化：{path}。请重新检查。");
-            }
-            return handles;
+            var hash = Convert.ToHexString(await SHA256.HashDataAsync(file));
+            if (record) Session.InputHashes = new(StringComparer.OrdinalIgnoreCase) { [path] = hash };
+            else if (!Session.InputHashes.TryGetValue(path, out var expected) || hash != expected)
+                throw new InvalidOperationException($"刷入镜像已变化：{path}。请重新检查。");
+            return file;
         }
-        catch { handles.ForEach(h => h.Dispose()); throw; }
+        catch { file.Dispose(); throw; }
     }
     public static bool CanInstall(Stage stage) => stage is Stage.Partitioned or Stage.Applying or Stage.ImageApplied or Stage.Configuring or
         Stage.BootConfigured or Stage.InstallingFirmware or Stage.FirmwareInstalled or Stage.InstallingDrivers or Stage.InstallingAndroidRecovery or Stage.InstallingApps;
@@ -111,43 +102,36 @@ public sealed class Workflow
         Session.Settings.ValidateFlash();
         foreach (var p in Session.Device.Disk.Partitions) log($"{p.Name} · {p.BlockPath} · 分区 {p.Number} · {p.Size} 字节 · GUID {p.Guid}");
         log("检查刷入镜像并计算 SHA-256。");
-        var locks = await LockInputs(record: true);
-        try
+        using var bootLock = await LockBoot(record: true);
+        if (Session.Settings.InstallMode != "Remove" && !string.IsNullOrWhiteSpace(Session.Settings.WimPath))
         {
-            if (Session.Settings.InstallMode != "Remove" && !string.IsNullOrWhiteSpace(Session.Settings.WimPath))
-            {
-                Session.Settings.ValidateWim();
-                Session.ImageBytes = (await windows.CallAsync<ImageInfo>("Preflight", Session.Settings)).ImageBytes;
-            }
-            log("通过 ADB 只读备份当前槽位的 Android Boot 和本机基带数据。");
-            Session.Device = await new AndroidService(runner, Session.Settings, scripts).CaptureModemAsync(Session.Device, Session.RunDirectory);
-            if (FlashSettings.IsBluetoothAddress(Session.Device.BluetoothAddress))
-                Session.Settings = Session.Settings with { BluetoothAddress = Session.Device.BluetoothAddress };
-            log("Android Boot 和本机基带数据已保存，容量和 SHA-256 校验通过。");
-            Session.Stage = Stage.Checked;
-            log($"检查通过：{Session.Device.Model} / {Session.Device.Version} / 槽位 {Session.Device.Slot.ToUpperInvariant()}。");
+            Session.Settings.ValidateWim();
+            Session.ImageBytes = (await windows.CallAsync<ImageInfo>("Preflight", Session.Settings)).ImageBytes;
         }
-        finally { locks.ForEach(h => h.Dispose()); }
+        log("通过 ADB 只读备份当前槽位的 Android Boot 和本机基带数据。");
+        Session.Device = await new AndroidService(runner, Session.Settings, scripts).CaptureModemAsync(Session.Device, Session.RunDirectory);
+        if (FlashSettings.IsBluetoothAddress(Session.Device.BluetoothAddress))
+            Session.Settings = Session.Settings with { BluetoothAddress = Session.Device.BluetoothAddress };
+        log("Android Boot 和本机基带数据已保存，容量和 SHA-256 校验通过。");
+        Session.Stage = Stage.Checked;
+        log($"检查通过：{Session.Device.Model} / {Session.Device.Version} / 槽位 {Session.Device.Slot.ToUpperInvariant()}。");
     });
     public async Task FlashAsync()
     {
         Require(Stage.Checked);
+        if (Session.Device == null) throw new InvalidOperationException("没有检查过设备。");
         Session.Settings.ValidateFlash();
-        _ = ModemBackup.Load(Session.Device ?? throw new InvalidOperationException("没有检查过设备。"));
+        _ = ModemBackup.Load(Session.Device);
         if (Session.Settings.InstallMode == "Repartition")
             Session.Device!.Disk.WindowsBytes(Session.Settings.UserdataBytes, Session.Settings.EspBytes, Session.RequiredWindowsBytes);
         await Run(async () =>
         {
-            var locks = await LockInputs(record: false);
-            try
-            {
-                await Task.Run(() => AndroidRecovery.StageImage(Session.Settings, Session.Device!, Session.RunDirectory));
-                Checkpoint(Stage.Flashing);
-                await new AndroidService(runner, Session.Settings, scripts).FlashAsync(Session.Device ?? throw new InvalidOperationException("没有检查过设备。"));
-                Session.Stage = Stage.Flashed;
-                log("当前槽位刷入完成。等待手机进入大容量存储后刷新磁盘。");
-            }
-            finally { locks.ForEach(h => h.Dispose()); }
+            using var bootLock = await LockBoot(record: false);
+            await Task.Run(() => AndroidRecovery.StageImage(Session.Settings, Session.Device!, Session.RunDirectory));
+            Checkpoint(Stage.Flashing);
+            await new AndroidService(runner, Session.Settings, scripts).FlashAsync(Session.Device);
+            Session.Stage = Stage.Flashed;
+            log("当前槽位刷入完成。等待手机进入大容量存储后刷新磁盘。");
         });
     }
     public async Task<DiskInfo[]> ListDisksAsync()
